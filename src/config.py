@@ -1,0 +1,41 @@
+"""Project paths, constants, and API keys."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(ROOT / ".env")
+
+DATA_DIR = ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
+REFERENCE_DIR = DATA_DIR / "reference"
+PHASE1_DIR = DATA_DIR / "phase1_transform"
+TEMP_DIR = DATA_DIR / "temp"
+DB_PATH = DATA_DIR / "va.duckdb"
+
+VA_STATE_FIPS = "51"
+VA_STATE_ABBR = "VA"
+# 95 counties + 38 independent cities
+VA_COUNTY_EQUIVALENTS = 133
+
+# /properties pulls properties last sold up to this many days ago: back past 2020-01-01
+# with margin, so it still covers 2020 if the pull runs weeks from now. Sales outside
+# 2020–2024 are filtered out when building the DB.
+PROPERTIES_MAX_DAYS_SINCE_SALE = 2600
+PROPERTIES_SALE_DATE_RANGE = f"*:{PROPERTIES_MAX_DAYS_SINCE_SALE}"
+
+# Listings pulls cover inactive listings listed this many days ago (daysOld). The range
+# is fixed rather than recomputed daily, so cached windows stay valid across days. It
+# spans 2020-01-01..2024-12-31 with margin; listings outside are dropped by listedDate
+# when building the DB.
+LISTINGS_DAYS_OLD_MIN = 640
+LISTINGS_DAYS_OLD_MAX = 2600
+
+
+def require_env(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        raise RuntimeError(f"{name} is not set. Add it to .env (see .env.example).")
+    return value
