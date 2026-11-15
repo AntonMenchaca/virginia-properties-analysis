@@ -38,3 +38,14 @@ def con():
         c.unregister("empty")
     yield c
     c.close()
+
+
+@pytest.fixture
+def spatial_con(con):
+    """`con` with DuckDB's spatial extension loaded; skips when it can't be installed (e.g. offline)."""
+    try:
+        con.install_extension("spatial")
+        con.load_extension("spatial")
+    except duckdb.Error as e:
+        pytest.skip(f"DuckDB spatial extension unavailable: {e}")
+    return con
