@@ -12,6 +12,7 @@ DATA_DIR = ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
 REFERENCE_DIR = DATA_DIR / "reference"
 PHASE1_DIR = DATA_DIR / "phase1_transform"
+PHASE2_DIR = DATA_DIR / "phase2_clean"
 TEMP_DIR = DATA_DIR / "temp"
 DB_PATH = DATA_DIR / "va.duckdb"
 
@@ -19,6 +20,10 @@ VA_STATE_FIPS = "51"
 VA_STATE_ABBR = "VA"
 # 95 counties + 38 independent cities
 VA_COUNTY_EQUIVALENTS = 133
+
+# Census TIGER/Line county boundaries, for assigning a county to properties from their coordinates.
+TIGER_COUNTY_URL = "https://www2.census.gov/geo/tiger/TIGER2024/COUNTY/tl_2024_us_county.zip"
+TIGER_COUNTY_PATH = REFERENCE_DIR / "tl_2024_us_county.zip"
 
 # /properties pulls properties last sold up to this many days ago: back past 2020-01-01
 # with margin, so it still covers 2020 if the pull runs weeks from now. Sales outside
