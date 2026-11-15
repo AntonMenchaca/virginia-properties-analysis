@@ -16,3 +16,91 @@ Analysis of Virginia property data (RentCast API) and Census ACS data, 2020–20
    This writes `data/reference/va_zips.csv` and `data/reference/va_zcta_county.csv`.
 
 All downloaded data lives in `data/`, which is gitignored.
+
+## Pipeline so far
+
+Raw API responses are saved to disk exactly as received and are never edited. Every later
+step reads them and writes its own output, so any step can be rebuilt from the raw files.
+
+### 1. Virginia zip list
+
+`src.build.build_zip_list` downloads the Census 2020 ZCTA-to-county relationship file and
+keeps every ZCTA with land in a Virginia county: 907 ZCTAs, with their county overlaps.
+The `/markets` pull loops over this list, and the national ACS ZCTA tables are filtered to it.
+
+### 2. RentCast probe
+
+`src.fetch.probe_rentcast` made a handful of calls to check listing history depth, total
+counts, and whether deep statewide offsets work before committing to the bulk pulls.
+The main finding: one statewide `/properties` result set (about 724k records) times out
+when paged near its end, so the bulk pulls split the query into smaller windows.
+
+### 3. Bulk pulls
+
+All RentCast calls go through `src/rentcast.py`: cache-first (a request already on disk is
+never sent again), throttled to 15 requests/s, retried on 429/5xx, and logged to
+`data/raw/rentcast/request_log.jsonl`. The pulls made 3,656 calls in total.
+
+| Source | Module | How | Result |
+|---|---|---|---|
+| `/properties` | `src.fetch.fetch_properties` | Statewide, split into 14-day `saleDateRange` windows (one-day overlaps); windows over 5,000 records split in half | 723,969 properties sold since late 2019, with sale history, tax assessments and house features |
+| `/listings/sale` | `src.fetch.fetch_listings` | Statewide inactive listings, 7-day `daysOld` windows; oversized windows split in half | 484,600 listings |
+| `/markets` | `src.fetch.fetch_markets` | One call per VA zip | Monthly rent stats from Apr 2020 and sale stats from Jan 2024; 860 of 903 zips returned data |
+| Census ACS | `src.fetch.fetch_acs` | 14 whole tables (`group(<table>)`), 2020–2024 5-year | 133 counties and 907 ZCTAs |
+
+Run each with `uv run python -m <module>`; each module's docstring lists quick-test flags.
+`src/fetch/fetch_pipeline.ipynb` runs the pulls in order.
+
+### 4. Load the raw data
+
+Two loaders flatten the nested JSON into tables, as-is. Duplicates from the overlapping
+windows are removed by `id`; nothing else is filtered.
+
+- `src.build.build_db` builds `data/va.duckdb`.
+- `src.build.phase1_transform_to_csv` writes the same tables as CSVs to `data/phase1_transform/`.
+
+`src/build/build_pipeline.ipynb` runs both.
+
+| Table | Rows | One row per |
+|---|---|---|
+| `properties` | 723,969 | property |
+| `property_features` | 652,098 | property with a features record |
+| `sales` | 892,508 | sale event (sale history plus last sale) |
+| `tax_assessments` | 2,065,651 | property × year |
+| `listings_sale` | 484,600 | listing |
+| `listings_sale_history` | 49,150 | listing event |
+| `market_monthly` | 310,617 | zip × month × bedroom count, sale or rental |
+| `acs` | 83,200 | geography × ACS variable (Census special codes become NULL) |
+| `acs_variables` | 80 | ACS variable, with a readable name and label |
+| `zips`, `zip_county` | 907, 1,314 | ZCTA; ZCTA × county overlap |
+| `request_log` | 3,656 | RentCast call |
+
+Owner names, mailing addresses, and agent contact details are left out on purpose.
+
+### 5. Profile the data
+
+`src/helpers/` profiles the phase 1 CSVs without changing them: null counts, distinct
+values, type checks, number ranges, placeholder codes, text variants, and links between
+tables. `src/helpers/analyze_csv.ipynb` walks through these checks for one CSV at a time.
+
+## Next
+
+Data cleaning. Rows are flagged with the reason they'd be excluded rather than deleted,
+so each analysis picks its own filters and every exclusion is backed by evidence.
+
+## Layout
+
+```
+data/                        # gitignored
+  raw/rentcast/<endpoint>/   # cached API responses, one JSON file per page
+  raw/acs/<vintage>/<geo>/   # one JSON file per ACS table
+  reference/                 # ZCTA–county relationship file, VA zip list
+  phase1_transform/          # flattened CSVs
+  va.duckdb
+src/
+  config.py                  # paths, constants, API keys
+  rentcast.py                # RentCast client
+  fetch/                     # API pulls: run as src.fetch.<module>
+  build/                     # raw JSON -> tables: run as src.build.<module>
+  helpers/                   # CSV viewing, profiling and plots
+```
