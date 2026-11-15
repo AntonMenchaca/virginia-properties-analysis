@@ -1,0 +1,7 @@
+*.env
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# Raw API responses, reference downloads, and the DuckDB file
+data/
