@@ -21,16 +21,32 @@ from pathlib import Path
 
 import duckdb
 
-from src.build.clean.db import CLEAN, add_column, record_note
+from src.build.clean.db import CLEAN, add_column, load_spatial, record_note
 from src.config import VA_STATE_FIPS
 
 VA_LAMBERT = "EPSG:3968"
 TOP_PAIRS = 10
 
+# The unit is the first of these whole words (or "#") plus the token after it, found anywhere
+# before the city and "VA zip" segments, so "Lot 43" and "Lot 44" stay apart even when RentCast
+# splits the street mid-name ("7350 Route, 29 Unit T2"). Whole words only, and the city is never
+# searched: Sterling and Floyd start with "Ste" and "Fl" but aren't units.
+UNIT_PATTERN = r"(?i)(\b(unit|apt|lot|ste|suite|bldg|fl)\b|#)\s*[^,\s]+"
+# Duplicates should sit at the same spot; members farther than this from the kept record are
+# counted in the build notes as possible false matches.
+DUPLICATE_FAR_M = 50
+# Fixed plausibility bounds (not data-derived): values outside are almost certainly data errors.
+SQFT_MIN, SQFT_MAX = 200, 15_000
+BEDROOMS_MAX = 10
+# 2026 is the year of the pull, so later years haven't happened; Jamestown (1607) was the first
+# permanent English settlement in Virginia, so no house predates it.
+YEAR_BUILT_MIN, YEAR_BUILT_MAX = 1607, 2026
+# Attributes counted when choosing which duplicate record to keep.
+COMPLETENESS_COLUMNS = ["bedrooms", "bathrooms", "square_footage", "lot_size", "year_built", "property_type"]
+
 
 def load_county_shapes(con: duckdb.DuckDBPyConnection, zip_path: Path) -> None:
-    con.install_extension("spatial")
-    con.load_extension("spatial")
+    load_spatial(con)
     shp = f"/vsizip/{zip_path}/{zip_path.stem}.shp"
     con.execute(f"""
         CREATE TABLE {CLEAN}.county_shapes AS
@@ -108,3 +124,75 @@ def record_county_evidence(con: duckdb.DuckDBPyConnection) -> None:
     record_note(con, "county_mismatch_top_pairs", json.dumps(
         [{"rentcast": r, "coords": c, "n": k, "median_m": m} for r, c, k, m in pairs]
     ))
+
+
+def add_duplicate_records(con: duckdb.DuckDBPyConnection) -> None:
+    """Flag every record that repeats another record's street line, unit and zip.
+
+    RentCast sometimes stores one house under two ids that differ only in the city name
+    ("South, Chesterfield" vs "South Chesterfield", "Ashburn" vs "Brambleton"). Each group keeps
+    one record, ranked by: most non-null attributes, then has an assessment, then has a listing,
+    then the smallest id (so ties resolve the same way on every run). The others are flagged and
+    point to it through duplicate_of. Records with no address or zip can't be grouped: NULL.
+    """
+    load_spatial(con)
+    completeness = " + ".join(f"({c} IS NOT NULL)::INT" for c in COMPLETENESS_COLUMNS)
+    con.execute(f"""
+        CREATE TEMP TABLE dup AS
+        WITH segments AS (
+            SELECT *, string_split(formatted_address, ',') AS seg
+            FROM {CLEAN}.properties
+            WHERE formatted_address IS NOT NULL AND zip_code IS NOT NULL
+        ),
+        parts AS (
+            SELECT p.id, p.zip_code, p.latitude, p.longitude,
+                   lower(trim(p.seg[1])) AS street_line,
+                   -- Everything before the last two segments (city, "VA zip"); collapse spaces so "#A" = "# A".
+                   lower(regexp_replace(
+                       regexp_extract(array_to_string(list_slice(p.seg, 1, len(p.seg) - 2), ','), '{UNIT_PATTERN}'),
+                       '\\s+', '', 'g')) AS unit,
+                   {completeness} AS completeness,
+                   ta.property_id IS NOT NULL AS has_assessment,
+                   ls.id IS NOT NULL AS has_listing
+            FROM segments AS p
+            LEFT JOIN (SELECT DISTINCT property_id FROM main.tax_assessments WHERE assessed_value IS NOT NULL) AS ta
+                   ON ta.property_id = p.id
+            LEFT JOIN (SELECT DISTINCT id FROM main.listings_sale) AS ls ON ls.id = p.id
+        )
+        SELECT *,
+               row_number() OVER w AS rank_in_group,
+               first_value(id) OVER w AS kept_id,
+               first_value(latitude) OVER w AS kept_lat,
+               first_value(longitude) OVER w AS kept_lon
+        FROM parts
+        WINDOW w AS (PARTITION BY street_line, unit, zip_code
+                     ORDER BY completeness DESC, has_assessment DESC, has_listing DESC, id)
+    """)
+    add_column(con, "properties", "street_line", "VARCHAR", "SELECT id, street_line AS value FROM dup", ["id"])
+    add_column(con, "properties", "unit", "VARCHAR", "SELECT id, unit AS value FROM dup", ["id"])
+    add_column(con, "properties", "flag_duplicate_record", "BOOLEAN",
+               "SELECT id, rank_in_group > 1 AS value FROM dup", ["id"])
+    add_column(con, "properties", "duplicate_of", "VARCHAR",
+               "SELECT id, kept_id AS value FROM dup WHERE rank_in_group > 1", ["id"])
+
+    far = con.execute(f"""
+        SELECT count(DISTINCT kept_id) FROM dup
+        WHERE rank_in_group > 1 AND ST_Distance_Sphere(ST_Point(kept_lon, kept_lat), ST_Point(longitude, latitude)) > {DUPLICATE_FAR_M}
+    """).fetchone()[0]
+    record_note(con, "duplicate_far_apart", str(far))
+    con.execute("DROP TABLE dup")
+
+
+def add_plausibility_flags(con: duckdb.DuckDBPyConnection) -> None:
+    """Fixed bounds on attributes; each flag is NULL when its input is NULL (nothing to judge)."""
+    checks = {
+        "flag_sqft_implausible": f"square_footage < {SQFT_MIN} OR square_footage > {SQFT_MAX}",
+        "flag_bedrooms_implausible": f"bedrooms > {BEDROOMS_MAX}",
+        "flag_year_built_implausible": f"year_built < {YEAR_BUILT_MIN} OR year_built > {YEAR_BUILT_MAX}",
+    }
+    for column, condition in checks.items():
+        add_column(con, "properties", column, "BOOLEAN", f"SELECT id, ({condition}) AS value FROM {CLEAN}.properties", ["id"])
+    add_column(con, "properties", "flag_zip_not_va", "BOOLEAN", f"""
+        SELECT id, zip_code NOT IN (SELECT zcta FROM main.zips) AS value
+        FROM {CLEAN}.properties WHERE zip_code IS NOT NULL
+    """, ["id"])

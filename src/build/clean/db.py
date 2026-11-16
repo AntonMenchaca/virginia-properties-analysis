@@ -20,6 +20,17 @@ KEYS: dict[str, list[str]] = {
 }
 
 
+def load_spatial(con: duckdb.DuckDBPyConnection) -> None:
+    """Load DuckDB's spatial extension with points read as (longitude, latitude).
+
+    DuckDB 2.0 makes the axis order an explicit choice (2.1 defaults to x/y). Every query here
+    builds points as ST_Point(longitude, latitude), so x/y is the only order that's right.
+    """
+    con.install_extension("spatial")
+    con.load_extension("spatial")
+    con.execute("SET geometry_always_xy = true")
+
+
 def init_clean(con: duckdb.DuckDBPyConnection) -> None:
     """Rebuild the clean schema from nothing, so a rerun never sees columns from the last build."""
     con.execute(f"DROP SCHEMA IF EXISTS {CLEAN} CASCADE")

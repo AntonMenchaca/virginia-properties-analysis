@@ -6,6 +6,7 @@ from src.build.build_db import (
     ACS_SCHEMA, FEATURES_SCHEMA, LISTINGS_SALE_HISTORY_SCHEMA, LISTINGS_SALE_SCHEMA, MARKET_SCHEMA,
     PROPERTIES_SCHEMA, SALES_SCHEMA, TAX_SCHEMA,
 )
+from src.build.clean.db import load_spatial
 
 # Same tables and column types as data/va.duckdb, so tests never need the real database.
 MAIN_SCHEMAS = {
@@ -44,8 +45,7 @@ def con():
 def spatial_con(con):
     """`con` with DuckDB's spatial extension loaded; skips when it can't be installed (e.g. offline)."""
     try:
-        con.install_extension("spatial")
-        con.load_extension("spatial")
+        load_spatial(con)
     except duckdb.Error as e:
         pytest.skip(f"DuckDB spatial extension unavailable: {e}")
     return con
