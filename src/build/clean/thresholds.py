@@ -31,11 +31,14 @@ def grouped_iqr_fences(
 
     fallback_cols is group_cols minus the narrowest key (usually county), i.e. the state-level
     group with the same other keys. If the fallback group is also too small, lo/hi are NULL.
+    With no fallback_cols there is nothing to fall back on: a group under min_n gets NULL.
     Returns one row per group: *group_cols, lo, hi, n, used_fallback.
     """
     groups, fallback = ", ".join(group_cols), ", ".join(fallback_cols)
     join = " AND ".join(f"g.{c} IS NOT DISTINCT FROM f.{c}" for c in fallback_cols) or "TRUE"
     fallback_group_by = f"GROUP BY {fallback}" if fallback_cols else ""
+    # Without fallback columns, f would pool every group together; leave it empty instead.
+    fallback_filter = "" if fallback_cols else "AND FALSE"
     return con.execute(f"""
         WITH src AS ({source_sql}),
         g AS (
@@ -46,7 +49,7 @@ def grouped_iqr_fences(
         f AS (
             SELECT {fallback + ',' if fallback_cols else ''} count({value_col}) AS n,
                    quantile_cont({value_col}, 0.25) AS q1, quantile_cont({value_col}, 0.75) AS q3
-            FROM src WHERE {value_col} IS NOT NULL {fallback_group_by}
+            FROM src WHERE {value_col} IS NOT NULL {fallback_filter} {fallback_group_by}
         )
         SELECT {", ".join(f"g.{c}" for c in group_cols)},
                CASE WHEN g.n >= {min_n} THEN g.q1 - {k} * (g.q3 - g.q1)

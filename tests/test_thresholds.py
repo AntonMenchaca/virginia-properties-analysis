@@ -50,6 +50,17 @@ def test_grouped_fences_null_when_fallback_too_small(con):
     assert out["lo"].isna().all() and out["hi"].isna().all() and out["used_fallback"].all()
 
 
+def test_grouped_fences_top_level_has_no_fallback(con):
+    # The top level (no fallback columns) has nothing broader to fall back on: a year with fewer
+    # than min_n values gets no fences, not fences pooled across every year.
+    rng = np.random.default_rng(3)
+    sql = grouped_values(con, [("c1", 2021, float(x)) for x in rng.normal(0, 1, 40)]
+                         + [("c1", 1975, float(x)) for x in rng.normal(9, 1, 5)])
+    out = grouped_iqr_fences(con, sql, "x", ["year"], [], k=3.0, min_n=30).set_index("year")
+    assert np.isnan(out.loc[1975, "lo"]) and np.isnan(out.loc[1975, "hi"]) and out.loc[1975, "used_fallback"]
+    assert not np.isnan(out.loc[2021, "lo"])
+
+
 def test_density_cutoff_separates_mixture():
     rng = np.random.default_rng(20261115)
     grouped = np.concatenate([rng.uniform(0, 100, 800), rng.uniform(0, 20_000, 200)])
