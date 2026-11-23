@@ -5,7 +5,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from src.analysis.prices import fit_repeat_sales, repeat_sale_pairs
+from src.analysis.prices import (
+    _design, county_growth, fit_hedonic, fit_repeat_sales, median_growth, repeat_sale_pairs,
+)
 from src.build.build_db import build_regions
 from tests.factories import clean_table
 
@@ -141,3 +143,155 @@ def test_case_shiller_matches_ols_when_homoscedastic():
 def test_unidentified_growth_raises():
     with pytest.raises(ValueError, match="2024"):
         fit_repeat_sales(synthetic_pairs(0.05, range(2010, 2024), 2000), start_year=2010)
+
+
+# Hedonic index -------------------------------------------------------------------------------
+
+REGIONS = pd.DataFrame([
+    ("51001", "A1 County", "PDC A", "R1"), ("51003", "A3 County", "PDC A", "R1"),
+    ("51005", "B5 County", "PDC B", "R1"), ("51009", "B9 County", "PDC B", "R1"),
+    ("51007", "C7 County", "PDC C", "R1"),
+], columns=["county_fips", "county_name", "pdc_name", "region"])
+
+
+def synthetic_sales(rate: float = 0.05, size_shift_2024: float = 0.0, n: int = 4000, seed: int = 0,
+                    county: str = "51003", years=range(2020, 2025), noise: float = 0.05) -> pd.DataFrame:
+    """Sales whose log price is (year - 2020) * ln(1 + rate) + 0.8 * log_sqft + a zip effect + noise. The other
+    features are random and don't affect price. In 2024, homes are `size_shift_2024` larger in log sqft."""
+    rng = np.random.default_rng(seed)
+    year = rng.choice(list(years), n)
+    zip_code = rng.choice(["z1", "z2", "z3", "z4", "z5"], n)
+    zip_effect = pd.Series({"z1": 0.0, "z2": 0.2, "z3": -0.1, "z4": 0.4, "z5": 0.1})[zip_code].to_numpy()
+    log_sqft = rng.normal(7.4, 0.3, n) + np.where(year == 2024, size_shift_2024, 0.0)
+    log_price = (year - 2020) * np.log1p(rate) + 0.8 * log_sqft + zip_effect + rng.normal(0, noise, n)
+    row = REGIONS.set_index("county_fips").loc[county]
+    return pd.DataFrame({
+        "property_id": [f"{county}-{i}" for i in range(n)], "year": year, "county_fips": county,
+        "pdc_name": row.pdc_name, "region": row.region, "zip_code": zip_code,
+        "property_type": rng.choice(["Single Family", "Condo", "Townhouse"], n),
+        "log_price": log_price, "log_sqft": log_sqft, "log_lot": rng.normal(8.5, 0.5, n),
+        "bedrooms": rng.integers(1, 7, n), "bathrooms": rng.choice([1.0, 1.5, 2.0, 2.5, 3.0, 4.0], n),
+        "age": rng.integers(0, 100, n),
+    })
+
+
+def test_hedonic_recovers_growth_despite_composition_shift():
+    df = synthetic_sales(rate=0.05, size_shift_2024=0.30, n=8000)
+    years_only = fit_hedonic(df, "years").growth()[0]
+    full = fit_hedonic(df, "full").growth()[0]
+    assert full == pytest.approx(1.05 ** 4 - 1, abs=0.01)
+    assert years_only > full + 0.10  # a years-only fit (like a median) is fooled by the bigger 2024 homes
+
+
+def test_size_control_alone_removes_the_composition_bias():
+    # zip effects stay in the residual here, so judge by the fit's own SE
+    g, se = fit_hedonic(synthetic_sales(size_shift_2024=0.30, n=8000, seed=4), "size").growth()
+    assert se > 0 and abs(g - (1.05 ** 4 - 1)) < 3 * se
+
+
+def test_zip_effects_absorbed_match_dummies():
+    df = synthetic_sales(n=600, seed=5, noise=0.1)
+    absorbed = fit_hedonic(df, "full")
+    # the same model with explicit zip dummies, fitted by plain least squares
+    X = pd.get_dummies(df.year, prefix="y", dtype=float).drop(columns="y_2020")
+    feats = _design(df, "features").drop(columns="const")
+    X = pd.concat([X, feats, pd.get_dummies(df.zip_code, dtype=float)], axis=1)
+    beta, *_ = np.linalg.lstsq(X.to_numpy(), df.log_price.to_numpy(), rcond=None)
+    assert absorbed.log_index[2024] == pytest.approx(beta[list(X.columns).index("y_2024")], abs=1e-9)
+
+
+def test_hc1_se_is_positive_and_near_classical_when_homoscedastic():
+    df = synthetic_sales(n=6000, seed=6, noise=0.1)
+    fit = fit_hedonic(df, "full")  # zip effects absorbed, so the residual is the 0.1 noise
+    g, se = fit.growth()
+    # classical SE of the 2024 dummy ~ sigma * sqrt(1/n_2020 + 1/n_2024)
+    n20, n24 = (df.year == 2020).sum(), (df.year == 2024).sum()
+    classical = 0.1 * np.sqrt(1 / n20 + 1 / n24) * (1 + g)
+    assert se > 0 and se == pytest.approx(classical, rel=0.15)
+
+
+def test_hedonic_raises_without_2024_sales():
+    with pytest.raises(ValueError, match="2024"):
+        fit_hedonic(synthetic_sales(years=range(2020, 2024)))
+
+
+# County growth with fallback ------------------------------------------------------------------
+
+@pytest.fixture
+def county_sales():
+    return pd.concat([
+        synthetic_sales(county="51001", n=100, seed=10),
+        synthetic_sales(county="51003", n=2000, seed=11, rate=0.08),
+        synthetic_sales(county="51005", n=1500, seed=12, years=range(2020, 2024)),  # no 2024 sales
+        synthetic_sales(county="51009", n=1500, seed=13),
+        synthetic_sales(county="51007", n=100, seed=14),
+    ], ignore_index=True)
+
+
+def test_thin_county_uses_pdc_fit_exactly(county_sales):
+    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
+    pdc = fit_hedonic(county_sales[county_sales.pdc_name == "PDC A"]).growth()[0]
+    assert out.loc["51001", "source"] == "PDC" and out.loc["51001", "growth"] == pytest.approx(pdc)
+
+
+def test_county_with_enough_rows_uses_its_own(county_sales):
+    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
+    assert out.loc["51003", "source"] == "county" and out.loc["51003", "n"] == 2000
+    assert out.loc["51003", "growth"] == pytest.approx(1.08 ** 4 - 1, abs=0.02)
+
+
+def test_unidentified_county_falls_back(county_sales):  # Review Focus 1
+    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
+    assert out.loc["51005", "source"] == "PDC"
+
+
+def test_pdc_too_thin_falls_back_to_region(county_sales):
+    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
+    assert out.loc["51007", "source"] == "region"
+
+
+def test_county_growth_works_with_repeat_sales_fit():
+    pairs = synthetic_pairs(0.05, range(2010, 2025), 3000, noise=0.05)
+    pairs = pairs.assign(county_fips="51003", pdc_name="PDC A", region="R1")
+    out = county_growth(pairs, REGIONS, min_n=500, fit=lambda d: fit_repeat_sales(d, start_year=2010))
+    row = out.set_index("county_fips").loc["51003"]
+    assert row.source == "county" and row.growth == pytest.approx(1.05 ** 4 - 1, abs=0.02)
+
+
+def test_ci_is_growth_plus_minus_1_96_se_in_log_space(county_sales):
+    row = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips").loc["51003"]
+    se_log = row.se / (1 + row.growth)
+    assert row.ci_lo == pytest.approx((1 + row.growth) * np.exp(-1.96 * se_log) - 1)
+    assert row.ci_hi == pytest.approx((1 + row.growth) * np.exp(1.96 * se_log) - 1)
+
+
+# Median baseline -------------------------------------------------------------------------------
+
+def median_sales(county: str, n_2020: int, n_2024: int, shift: float, seed: int) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    row = REGIONS.set_index("county_fips").loc[county]
+    lp = np.r_[rng.normal(5.0, 0.3, n_2020), rng.normal(5.0 + shift, 0.3, n_2024)]
+    return pd.DataFrame({"year": [2020] * n_2020 + [2024] * n_2024, "county_fips": county, "pdc_name": row.pdc_name,
+                         "region": row.region, "log_ppsf": lp, "log_price": lp + 7.4})
+
+
+def test_median_growth_known_shift():
+    sales = median_sales("51003", 2000, 2000, 0.3, seed=20)
+    row = median_growth(sales, REGIONS, min_sales=30, n_boot=300).set_index("county_fips").loc["51003"]
+    assert row.source == "county" and row.ci_lo < np.exp(0.3) - 1 < row.ci_hi
+    assert row.growth_price == pytest.approx(row.growth_ppsf)
+
+
+def test_median_growth_falls_back_when_a_year_is_thin():
+    sales = pd.concat([median_sales("51001", 10, 500, 0.2, seed=21), median_sales("51003", 800, 800, 0.2, seed=22)])
+    out = median_growth(sales, REGIONS, min_sales=30, n_boot=200).set_index("county_fips")
+    assert out.loc["51001", "source"] == "PDC" and out.loc["51003", "source"] == "county"
+
+
+def test_missing_lot_size_is_kept_with_an_indicator():
+    # 60% of these homes have no lot size (like condos); they stay in, and growth is still recovered
+    df = synthetic_sales(n=6000, seed=30)
+    df.loc[df.index[: int(0.6 * len(df))], "log_lot"] = np.nan
+    fit = fit_hedonic(df, "full")
+    assert fit.n == len(df) and fit.growth()[0] == pytest.approx(1.05 ** 4 - 1, abs=0.01)
+    assert "lot_missing" in _design(df, "features").columns

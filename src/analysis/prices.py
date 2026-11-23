@@ -127,3 +127,182 @@ def fit_repeat_sales(pairs: pd.DataFrame, start_year: int, early: str = "fold",
     full_cov[np.ix_(idx, idx)] = cov
     log_index = pd.Series({yr: (0.0 if yr == BASE_YEAR else beta[col[yr]]) for yr in years})
     return RepeatSalesFit(years, log_index, full_cov, int(n), weighting)
+
+
+# Hedonic index ----------------------------------------------------------------------------------
+# log price = sum_y gamma_y [sale year = y] + controls; gamma_2024 is the 2020->2024 change in log price with
+# the home's observed features held fixed. Used as the headline because RentCast's sale histories are too
+# uneven across years for repeat sales (see the notebook).
+
+CONTROLS = ("years", "size", "features", "full")
+BED_BINS, BED_LABELS = [-1, 1, 2, 3, 4, np.inf], ["0-1", "2", "3", "4", "5+"]
+BATH_BINS, BATH_LABELS = [-1, 1, 2, 3, np.inf], ["<=1", "1.5-2", "2.5-3", "3.5+"]
+
+
+def hedonic_sample(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+    """2020-2024 market sales whose attributes aren't contradicted and that have square footage, beds, baths and
+    year built. Lot size may be missing (it is for 59% of condos): requiring it would drop most condos, so
+    the model uses a missing-lot indicator instead."""
+    return con.execute("""
+        SELECT s.property_id, year(s.sale_date) AS year, s.county_fips_final AS county_fips, r.pdc_name, r.region,
+               s.zip_code, s.property_type, ln(s.sale_price) AS log_price, ln(p.square_footage) AS log_sqft,
+               CASE WHEN p.lot_size > 0 THEN ln(p.lot_size) END AS log_lot, p.bedrooms, p.bathrooms,
+               least(greatest(year(s.sale_date) - p.year_built, 0), 150) AS age
+        FROM clean.sales s
+        JOIN clean.properties p ON p.id = s.property_id
+        LEFT JOIN main.county_region r ON r.county_fips = s.county_fips_final
+        WHERE s.is_market_sale AND s.period = '2020_2024' AND NOT coalesce(p.flag_sqft_implausible, FALSE)
+          AND coalesce(s.attr_trust, '') <> 'contradicted'
+          AND p.square_footage > 0
+          AND p.bedrooms IS NOT NULL AND p.bathrooms IS NOT NULL AND p.year_built IS NOT NULL
+    """).df()
+
+
+def _design(df: pd.DataFrame, controls: str) -> pd.DataFrame:
+    """Control columns for a controls level ("years" has none), plus a constant. Zip effects ("full") are
+    absorbed separately, by demeaning."""
+    cols = {"const": np.ones(len(df))}
+    if controls in ("size", "features", "full"):
+        cols["log_sqft"] = df.log_sqft.to_numpy()
+    out = pd.DataFrame(cols, index=df.index)
+    if controls in ("features", "full"):
+        # missing lot size: log_lot 0 plus an indicator, so those sales still inform every other coefficient
+        out["lot_missing"] = df.log_lot.isna().astype(float)
+        out["log_lot"] = df.log_lot.fillna(0.0)
+        out["age"] = df.age
+        out["age2"] = df.age.astype(float) ** 2 / 100
+        beds = pd.cut(df.bedrooms, BED_BINS, labels=BED_LABELS)
+        baths = pd.cut(df.bathrooms, BATH_BINS, labels=BATH_LABELS)
+        dummies = [pd.get_dummies(beds, prefix="bed", dtype=float), pd.get_dummies(baths, prefix="bath", dtype=float),
+                   pd.get_dummies(df.property_type, prefix="type", dtype=float)]
+        # drop one level of each so the constant isn't collinear with them
+        out = pd.concat([out, *[d.iloc[:, 1:] for d in dummies]], axis=1)
+    return out
+
+
+@dataclass
+class HedonicFit:
+    years: list[int]
+    log_index: pd.Series      # by year, 0 in 2020
+    cov: np.ndarray           # HC1-robust covariance of log_index, in `years` order (2020's row and column are 0)
+    n: int
+    r2: float
+    controls: str
+
+    def growth(self, y0: int = BASE_YEAR, y1: int = WINDOW[1]) -> tuple[float, float]:
+        return RepeatSalesFit.growth(self, y0, y1)  # same delta-method formula
+
+
+def fit_hedonic(df: pd.DataFrame, controls: str = "full") -> HedonicFit:
+    """Time-dummy hedonic index for the sales in `df` (2020 = 0). Raises ValueError if 2020 or 2024 has no sales."""
+    if controls not in CONTROLS:
+        raise ValueError(f"controls must be one of {CONTROLS}")
+    years = sorted(df.year.unique())
+    if BASE_YEAR not in years or WINDOW[1] not in years:
+        raise ValueError(f"growth {BASE_YEAR}-{WINDOW[1]} isn't identified: no sales in one of those years")
+    free = [y for y in years if y != BASE_YEAR]
+    yd = pd.DataFrame({f"y{y}": (df.year == y).astype(float) for y in free}, index=df.index)
+    X = pd.concat([yd, _design(df, "features" if controls == "full" else controls)], axis=1)
+    y = df.log_price.astype(float)
+    n_absorbed = 0
+    if controls == "full":
+        # zip fixed effects, absorbed: demean y and every column within zip (the constant drops out)
+        X = X.drop(columns="const")
+        X = X - X.groupby(df.zip_code.to_numpy()).transform("mean")
+        y = y - y.groupby(df.zip_code.to_numpy()).transform("mean")
+        n_absorbed = df.zip_code.nunique()
+    X = X.loc[:, X.abs().sum() > 1e-12]  # a level absent from this group leaves an all-zero column
+    Xa, ya = X.to_numpy(dtype=float), y.to_numpy(dtype=float)
+    n, k = Xa.shape
+    beta, *_ = np.linalg.lstsq(Xa, ya, rcond=None)
+    resid = ya - Xa @ beta
+    bread = np.linalg.pinv(Xa.T @ Xa)
+    meat = (Xa * resid[:, None] ** 2).T @ Xa
+    cov_all = bread @ meat @ bread * n / max(n - k - n_absorbed, 1)  # HC1
+    yi = [list(X.columns).index(f"y{yr}") for yr in free]
+    full_cov = np.zeros((len(years), len(years)))
+    pos = [years.index(yr) for yr in free]
+    full_cov[np.ix_(pos, pos)] = cov_all[np.ix_(yi, yi)]
+    log_index = pd.Series({yr: (0.0 if yr == BASE_YEAR else beta[list(X.columns).index(f"y{yr}")]) for yr in years})
+    r2 = 1 - np.sum(resid ** 2) / np.sum((ya - ya.mean()) ** 2)
+    return HedonicFit(years, log_index, full_cov, int(n), float(r2), controls)
+
+
+# County growth with the county -> PDC -> region fallback ----------------------------------------
+
+def _interval(g: float, se: float) -> tuple[float, float]:
+    """95% interval built in log space, so it's asymmetric in percent."""
+    se_log = se / (1 + g)
+    return (1 + g) * np.exp(-1.96 * se_log) - 1, (1 + g) * np.exp(1.96 * se_log) - 1
+
+
+def county_growth(data: pd.DataFrame, regions: pd.DataFrame, min_n: int, fit) -> pd.DataFrame:
+    """2020->2024 growth for every county in `regions`: the county's own fit if it has at least `min_n` rows and
+    is identified, else its PDC's, else its region's. `fit(rows)` returns an object with .growth() or raises
+    ValueError; it works with fit_hedonic and repeat-sales pairs alike."""
+    cache: dict[tuple[str, str], tuple[float, float, int] | None] = {}
+
+    def attempt(level: str, key: str) -> tuple[float, float, int] | None:
+        if (level, key) not in cache:
+            rows = data[data[level] == key]
+            result = None
+            if len(rows) >= min_n:
+                try:
+                    g, se = fit(rows).growth()
+                    result = (g, se, len(rows))
+                except ValueError:
+                    pass
+            cache[(level, key)] = result
+        return cache[(level, key)]
+
+    out = []
+    for r in regions.itertuples():
+        for source, level, key in (("county", "county_fips", r.county_fips), ("PDC", "pdc_name", r.pdc_name),
+                                   ("region", "region", r.region)):
+            got = attempt(level, key)
+            if got:
+                break
+        g, se, n_used = got if got else (np.nan, np.nan, 0)
+        lo, hi = _interval(g, se) if got else (np.nan, np.nan)
+        out.append({"county_fips": r.county_fips, "county_name": r.county_name, "pdc_name": r.pdc_name,
+                    "region": r.region, "n": int((data.county_fips == r.county_fips).sum()), "n_used": n_used,
+                    "growth": g, "se": se, "ci_lo": lo, "ci_hi": hi, "source": source if got else None})
+    return pd.DataFrame(out)
+
+
+def median_growth(sales: pd.DataFrame, regions: pd.DataFrame, min_sales: int, n_boot: int = 1000,
+                  seed: int = 0) -> pd.DataFrame:
+    """Baseline: growth of the median log price per sqft (and log price) from 2020 to 2024, with a percentile
+    bootstrap interval. Falls back to the PDC, then the region, when 2020 or 2024 has fewer than `min_sales`."""
+    rng = np.random.default_rng(seed)
+    cache: dict[tuple[str, str], dict | None] = {}
+
+    def attempt(level: str, key: str) -> dict | None:
+        if (level, key) not in cache:
+            rows = sales[sales[level] == key]
+            a, b = rows.loc[rows.year == BASE_YEAR, "log_ppsf"].dropna().to_numpy(), \
+                rows.loc[rows.year == WINDOW[1], "log_ppsf"].dropna().to_numpy()
+            result = None
+            if min(len(a), len(b)) >= min_sales:
+                boots = [np.median(rng.choice(b, len(b))) - np.median(rng.choice(a, len(a))) for _ in range(n_boot)]
+                pa_, pb = rows.loc[rows.year == BASE_YEAR, "log_price"], rows.loc[rows.year == WINDOW[1], "log_price"]
+                result = {"growth_ppsf": np.expm1(np.median(b) - np.median(a)),
+                          "ci_lo": np.expm1(np.percentile(boots, 2.5)), "ci_hi": np.expm1(np.percentile(boots, 97.5)),
+                          "growth_price": np.expm1(pb.median() - pa_.median())}
+            cache[(level, key)] = result
+        return cache[(level, key)]
+
+    out = []
+    for r in regions.itertuples():
+        for source, level, key in (("county", "county_fips", r.county_fips), ("PDC", "pdc_name", r.pdc_name),
+                                   ("region", "region", r.region)):
+            got = attempt(level, key)
+            if got:
+                break
+        own = sales[sales.county_fips == r.county_fips]
+        out.append({"county_fips": r.county_fips, "county_name": r.county_name, "pdc_name": r.pdc_name,
+                    "region": r.region, "n_2020": int((own.year == BASE_YEAR).sum()),
+                    "n_2024": int((own.year == WINDOW[1]).sum()),
+                    **(got or {"growth_ppsf": np.nan, "ci_lo": np.nan, "ci_hi": np.nan, "growth_price": np.nan}),
+                    "source": source if got else None})
+    return pd.DataFrame(out)
