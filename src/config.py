@@ -31,6 +31,12 @@ REGIONS_CSV = ROOT / "src" / "reference" / "va_county_regions.csv"
 # Census TIGER/Line county boundaries, for assigning a county to properties from their coordinates.
 TIGER_COUNTY_URL = "https://www2.census.gov/geo/tiger/TIGER2024/COUNTY/tl_2024_us_county.zip"
 TIGER_COUNTY_PATH = REFERENCE_DIR / "tl_2024_us_county.zip"
+# Census cartographic boundaries: generalized and clipped to the coastline, for maps (TIGER county polygons
+# extend into open water, so they'd fill in much of the Chesapeake Bay).
+CB_COUNTY_URL = "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_500k.zip"
+CB_COUNTY_PATH = REFERENCE_DIR / "cb_2024_us_county_500k.zip"
+
+FIGURES_DIR = ROOT / "figures"
 
 # /properties pulls properties last sold up to this many days ago: back past 2020-01-01
 # with margin, so it still covers 2020 if the pull runs weeks from now. Sales outside

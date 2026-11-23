@@ -1,7 +1,8 @@
-"""Download the Census TIGER/Line county boundaries once (cached in data/reference/).
+"""Download the Census county boundaries once (cached in data/reference/).
 
-The clean build uses them to find each property's county from its coordinates, where
-RentCast left the county empty.
+- TIGER/Line: the clean build uses them to find each property's county from its coordinates, where
+  RentCast left the county empty.
+- Cartographic boundary (500k): generalized and clipped to the coastline, for drawing maps.
 
 Run: uv run python -m src.build.download_counties
 """
@@ -10,27 +11,35 @@ from pathlib import Path
 
 import httpx
 
-from src.config import REFERENCE_DIR, TIGER_COUNTY_PATH, TIGER_COUNTY_URL
+from src.config import CB_COUNTY_PATH, CB_COUNTY_URL, REFERENCE_DIR, TIGER_COUNTY_PATH, TIGER_COUNTY_URL
 
 
-def download_county_boundaries() -> Path:
-    if TIGER_COUNTY_PATH.exists():
-        return TIGER_COUNTY_PATH
+def _download(url: str, path: Path) -> Path:
+    if path.exists():
+        return path
     REFERENCE_DIR.mkdir(parents=True, exist_ok=True)
     # Write to a temp file so an interrupted download is never mistaken for a cached one.
-    part_path = TIGER_COUNTY_PATH.with_suffix(".part")
-    with httpx.stream("GET", TIGER_COUNTY_URL, timeout=120, follow_redirects=True) as resp:
+    part_path = path.with_suffix(".part")
+    with httpx.stream("GET", url, timeout=120, follow_redirects=True) as resp:
         resp.raise_for_status()
         with part_path.open("wb") as f:
             for chunk in resp.iter_bytes():
                 f.write(chunk)
-    part_path.rename(TIGER_COUNTY_PATH)
-    return TIGER_COUNTY_PATH
+    part_path.rename(path)
+    return path
+
+
+def download_county_boundaries() -> Path:
+    return _download(TIGER_COUNTY_URL, TIGER_COUNTY_PATH)
+
+
+def download_cartographic_counties() -> Path:
+    return _download(CB_COUNTY_URL, CB_COUNTY_PATH)
 
 
 def main() -> None:
-    path = download_county_boundaries()
-    print(f"{path} ({path.stat().st_size / 1e6:.1f} MB)")
+    for path in (download_county_boundaries(), download_cartographic_counties()):
+        print(f"{path} ({path.stat().st_size / 1e6:.1f} MB)")
 
 
 if __name__ == "__main__":

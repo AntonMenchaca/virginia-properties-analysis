@@ -5,3 +5,6 @@ __pycache__/
 
 # Raw API responses, reference downloads, and the DuckDB file
 data/
+
+# Figures are built from RentCast data
+figures/
