@@ -7,7 +7,7 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.eda import (
-    ACS_FEATURES, acs_features, bandwidths, count_modes, robust_bw_factor, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
+    ACS_FEATURES, acs_feature_cv, acs_features, bandwidths, count_modes, robust_bw_factor, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
 )
 from src.build.build_db import build_regions
 from src.build.clean.rules import EXCLUSION_FLAGS
@@ -172,30 +172,50 @@ def test_skew_table_log_removes_lognormal_skew():
 
 CLEAN_ACS = pa.schema([
     ("vintage", pa.int32()), ("geo_level", pa.string()), ("geoid", pa.string()), ("variable", pa.string()),
-    ("estimate", pa.float64()), ("reliability", pa.string()),
+    ("estimate", pa.float64()), ("moe", pa.float64()),
 ])
 
 
-def acs(geoid: str, variable: str, estimate: float, reliability: str = "high", vintage: int = 2024) -> dict:
+def acs(geoid: str, variable: str, estimate: float, moe: float | None, vintage: int = 2024) -> dict:
     return {"vintage": vintage, "geo_level": "zcta", "geoid": geoid, "variable": variable, "estimate": estimate,
-            "reliability": reliability}
+            "moe": moe}
+
+
+def owner(geoid: str, owners: float, owners_moe: float, occupied: float, occupied_moe: float) -> list[dict]:
+    return [acs(geoid, "B25003_002", owners, owners_moe), acs(geoid, "B25003_001", occupied, occupied_moe)]
 
 
 @pytest.fixture
 def acs_con():
     c = duckdb.connect()
     clean_table(c, "acs", CLEAN_ACS, [
-        acs("22201", "B25003_001", 100), acs("22201", "B25003_002", 40),
-        acs("22201", "B25077_001", 700_000), acs("22201", "B25077_001", 500_000, vintage=2019),
-        acs("22201", "B25070_001", 100), acs("22201", "B25070_011", 20),
-        *[acs("22201", f"B25070_{i:03d}", 10) for i in range(7, 11)],
-        acs("24999", "B25003_001", 0, "undefined"), acs("24999", "B25003_002", 0, "undefined"),
+        *owner("22201", 40, 5, 100, 10),
+        acs("22201", "B25077_001", 700_000, 20_000), acs("22201", "B25077_001", 500_000, 20_000, vintage=2019),
+        acs("22201", "B25070_001", 100, 12), acs("22201", "B25070_011", 20, 6),
+        *[acs("22201", f"B25070_{i:03d}", 10, 4) for i in range(7, 11)],
+        *owner("24999", 0, 10, 0, 10),
         # inconsistent on purpose: a count over a zero total must give NaN, not inf
-        acs("24998", "B25003_001", 0, "undefined"), acs("24998", "B25003_002", 5),
-        acs("23001", "B25077_001", 150_000, "low"),
+        *owner("24998", 5, 3, 0, 10),
+        acs("23001", "B25077_001", 150_000, 150_000),     # CV 0.61
+        *owner("30001", 20, 13, 100, 10),                  # share 0.2, CV 0.390: kept
+        *owner("30002", 20, 14, 100, 10),                  # share 0.2, CV 0.421: masked
+        *owner("30003", 50, 1, 100, 20),                   # radicand < 0: ratio formula
+        # three categories estimated at 0: only the largest of their MOEs (25) counts
+        acs("30004", "B25070_007", 0, 19), acs("30004", "B25070_008", 0, 19), acs("30004", "B25070_009", 10, 8),
+        acs("30004", "B25070_010", 0, 25), acs("30004", "B25070_001", 100, 12), acs("30004", "B25070_011", 20, 6),
+        acs("30005", "B25077_001", 2_000_001, None),     # top-coded, no published MOE
+        *owner("30005", 0, 7, 100, 10),                    # share 0: CV undefined
     ])
     yield c
     c.close()
+
+
+def share_cv(x, x_moe, y, y_moe) -> float:
+    """Census proportion MOE, falling back to the ratio formula, as a CV."""
+    p = x / y
+    under = x_moe ** 2 - p ** 2 * y_moe ** 2
+    moe = np.sqrt(under if under >= 0 else x_moe ** 2 + p ** 2 * y_moe ** 2) / y
+    return moe / 1.645 / p
 
 
 def test_acs_share_and_single_estimate(acs_con):
@@ -216,14 +236,45 @@ def test_acs_missing_input_is_nan(acs_con):
     assert np.isnan(acs_features(acs_con, 2024, "zcta").loc["22201", "median_household_income"])
 
 
-def test_acs_mask_low_reliability(acs_con):
-    assert np.isnan(acs_features(acs_con, 2024, "zcta").loc["23001", "median_home_value"])
-    assert acs_features(acs_con, 2024, "zcta", mask_low=False).loc["23001", "median_home_value"] == 150_000
-
-
 def test_rent_burden_denominator_excludes_not_computed(acs_con):
     # 100 renter households, 20 not computed, 40 at 30%+  ->  40 / 80
     assert acs_features(acs_con, 2024, "zcta").loc["22201", "rent_burden_30plus_share"] == pytest.approx(0.5)
+
+
+def test_acs_single_estimate_cv(acs_con):
+    cv = acs_feature_cv(acs_con, 2024, "zcta")
+    assert cv.loc["22201", "median_home_value"] == pytest.approx(20_000 / 1.645 / 700_000)
+
+
+def test_acs_proportion_cv(acs_con):
+    assert acs_feature_cv(acs_con, 2024, "zcta").loc["22201", "owner_share"] == pytest.approx(share_cv(40, 5, 100, 10))
+
+
+def test_acs_proportion_cv_falls_back_to_ratio_formula(acs_con):
+    assert 1 ** 2 - 0.5 ** 2 * 20 ** 2 < 0  # the proportion formula would take a negative root here
+    assert acs_feature_cv(acs_con, 2024, "zcta").loc["30003", "owner_share"] == pytest.approx(share_cv(50, 1, 100, 20))
+
+
+def test_acs_sum_moe_counts_the_largest_zero_moe_once(acs_con):
+    x_moe = np.sqrt(8 ** 2 + 25 ** 2)    # the nonzero term, plus only the largest zero-estimate MOE
+    y_moe = np.sqrt(12 ** 2 + 6 ** 2)    # a subtracted term's MOE still adds in quadrature
+    expected = share_cv(10, x_moe, 80, y_moe)
+    assert acs_feature_cv(acs_con, 2024, "zcta").loc["30004", "rent_burden_30plus_share"] == pytest.approx(expected)
+
+
+def test_acs_masks_features_above_the_cv_cutoff(acs_con):
+    f = acs_features(acs_con, 2024, "zcta")
+    assert f.loc["30001", "owner_share"] == pytest.approx(0.2)       # CV 0.390
+    assert np.isnan(f.loc["30002", "owner_share"])                    # CV 0.421
+    assert np.isnan(f.loc["23001", "median_home_value"])              # CV 0.61
+    assert acs_features(acs_con, 2024, "zcta", max_cv=None).loc["23001", "median_home_value"] == 150_000
+
+
+def test_acs_undefined_cv_is_kept(acs_con):
+    # No published MOE, or an estimate of 0: the CV can't be computed, so the value stays (as "undefined"
+    # reliability does in the cleaning layer).
+    f = acs_features(acs_con, 2024, "zcta")
+    assert f.loc["30005", "median_home_value"] == 2_000_001 and f.loc["30005", "owner_share"] == 0
 
 
 def robust_bw(v: np.ndarray) -> float:
