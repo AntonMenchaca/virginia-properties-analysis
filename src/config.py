@@ -35,6 +35,10 @@ TIGER_COUNTY_PATH = REFERENCE_DIR / "tl_2024_us_county.zip"
 # extend into open water, so they'd fill in much of the Chesapeake Bay).
 CB_COUNTY_URL = "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_500k.zip"
 CB_COUNTY_PATH = REFERENCE_DIR / "cb_2024_us_county_500k.zip"
+# ZCTA cartographic boundaries, 2020: the same vintage as the ZCTA list (va_zips.csv). National, with no state
+# field, so filter by ZCTA5CE20 against the Virginia list.
+CB_ZCTA_URL = "https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_zcta520_500k.zip"
+CB_ZCTA_PATH = REFERENCE_DIR / "cb_2020_us_zcta520_500k.zip"
 
 FIGURES_DIR = ROOT / "figures"
 
