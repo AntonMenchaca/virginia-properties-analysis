@@ -5,7 +5,10 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from src.analysis.rents import add_segments, county_rent_growth, rent_series, zip_rent_growth
+from src.analysis.rents import (
+    add_segments, cluster, county_rent_growth, fill_matrix, rent_change_matrix, rent_series, rent_svd,
+    zip_rent_growth,
+)
 from tests.factories import clean_table, insert
 
 CLEAN_MARKET = pa.schema([
@@ -93,3 +96,70 @@ def test_county_rent_growth_is_median_of_zips():
     out = county_rent_growth(zips).set_index("county_fips")
     assert out.loc["51013", "rate"] == pytest.approx(0.002) and out.loc["51013", "n_zips"] == 3
     assert "51059" not in out.index  # a county whose only zip has no rate gets no row
+
+
+# Rent-change matrix, SVD, clusters -------------------------------------------------------------
+
+def test_change_from_missing_month_is_nan():  # Review Focus 5
+    s = series(n=6, rate=0.01)
+    s = s[s.t != 3]                                   # month 3 thin (missing)
+    m = rent_change_matrix(s).loc["22201"]
+    assert np.isnan(m[3]) and np.isnan(m[4])          # no change into or out of the missing month
+    assert m[2] == pytest.approx(np.log(1.01)) and m[5] == pytest.approx(np.log(1.01))
+
+
+def test_change_into_break_month_is_nan():
+    m = rent_change_matrix(series(n=6, breaks=[3], jumps={3: 0.2})).loc["22201"]
+    assert np.isnan(m[3]) and m[4] == pytest.approx(np.log(1.01))
+
+
+def test_matrix_spans_every_month():
+    assert list(rent_change_matrix(series(n=6)).columns) == list(range(1, 57))
+
+
+def test_fill_keeps_zips_with_enough_months():
+    m = pd.DataFrame([[0.01] * 9 + [np.nan], [0.01] * 3 + [np.nan] * 7], index=["A", "B"], columns=range(1, 11))
+    assert list(fill_matrix(m, min_observed=0.5, fill="zero").index) == ["A"]
+
+
+def test_zip_mean_fill():
+    m = pd.DataFrame([[0.01, np.nan, 0.03]], index=["A"], columns=[1, 2, 3])
+    assert fill_matrix(m, 0.5, "zip_mean").loc["A", 2] == pytest.approx(0.02)
+
+
+def test_iterative_fill_recovers_a_matrix_of_its_rank():
+    rng = np.random.default_rng(0)
+    truth = np.outer(rng.normal(1, 0.3, 40), rng.normal(0.005, 0.01, 30)) \
+        + np.outer(rng.normal(0, 0.3, 40), rng.normal(0, 0.01, 30))          # rank 2
+    holes = rng.random(truth.shape) < 0.10
+    m = pd.DataFrame(np.where(holes, np.nan, truth))
+    filled = fill_matrix(m, 0.5, "iterative", rank=2).to_numpy()
+    assert np.max(np.abs(filled - truth)[holes]) < 1e-3
+
+
+def test_iterative_fill_with_too_high_a_rank_misses():
+    # documents why the rank is a decision: extra components fit the gaps themselves
+    rng = np.random.default_rng(0)
+    truth = np.outer(rng.normal(1, 0.3, 40), rng.normal(0.005, 0.01, 30))
+    holes = rng.random(truth.shape) < 0.10
+    m = pd.DataFrame(np.where(holes, np.nan, truth))
+    right = np.max(np.abs(fill_matrix(m, 0.5, "iterative", rank=1).to_numpy() - truth)[holes])
+    too_high = np.max(np.abs(fill_matrix(m, 0.5, "iterative", rank=3).to_numpy() - truth)[holes])
+    assert right < 1e-6 < too_high
+
+
+def test_svd_first_component_is_shared_trend():
+    rng = np.random.default_rng(1)
+    common = rng.normal(0.004, 0.01, 56)
+    loadings = rng.normal(1, 0.5, 100)
+    m = pd.DataFrame(np.outer(loadings, common) + rng.normal(0, 0.0005, (100, 56)), columns=range(1, 57))
+    scores, s, vt = rent_svd(m)
+    assert s[0] ** 2 / np.sum(s ** 2) > 0.8 and scores.shape == (100, 56)
+    assert abs(np.corrcoef(vt[0], common)[0, 1]) > 0.99
+
+
+def test_cluster_picks_three_separated_blobs():
+    rng = np.random.default_rng(2)
+    blobs = np.vstack([rng.normal(c, 0.1, (30, 2)) for c in ((0, 0), (3, 0), (0, 3))])
+    labels, sil = cluster(blobs, ks=[2, 3, 4, 5])
+    assert max(sil, key=sil.get) == 3 and len(set(labels[3])) == 3

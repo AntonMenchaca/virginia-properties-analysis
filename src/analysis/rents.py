@@ -82,3 +82,80 @@ def county_rent_growth(zip_growth: pd.DataFrame) -> pd.DataFrame:
     out = z.groupby("county_fips").agg(rate=("rate", "median"), n_zips=("rate", "size")).reset_index()
     out["growth"] = np.expm1(out.rate * GROWTH_MONTHS)
     return out
+
+
+# Rent-change matrix, SVD and clusters -----------------------------------------------------------
+# The SVD works on monthly changes, not levels: a source change shifts a zip's level once, and on levels that
+# shift would become a component of its own.
+
+LAST_T = 56  # Dec 2024, counting months from Apr 2020
+FILLS = ("zero", "zip_mean", "iterative")
+
+
+def rent_change_matrix(series: pd.DataFrame) -> pd.DataFrame:
+    """Zip x month (t = 1..56) of the monthly change in log rent. NaN where either month is missing (thin)
+    or the month is a break."""
+    levels = series.pivot(index="zip_code", columns="t", values="log_rent").reindex(columns=range(LAST_T + 1))
+    breaks = series.pivot(index="zip_code", columns="t", values="rent_break").reindex(columns=range(LAST_T + 1))
+    change = levels.diff(axis=1).loc[:, 1:]
+    return change.mask(breaks.loc[:, 1:].eq(True))
+
+
+def fill_matrix(m: pd.DataFrame, min_observed: float, fill: str, rank: int = 3, tol: float = 1e-8,
+                max_iter: int = 200) -> pd.DataFrame:
+    """Keep zips with at least `min_observed` of their months observed, then fill the gaps: with 0 ("zero"),
+    the zip's mean change ("zip_mean"), or by repeated rank-`rank` SVD reconstruction ("iterative").
+
+    The iterative fill recovers the gaps only when `rank` matches the matrix's real structure; a rank set too
+    high lets the extra components fit the gap values themselves, so choose it from the data (the scree)."""
+    if fill not in FILLS:
+        raise ValueError(f"fill must be one of {FILLS}")
+    kept = m[m.notna().mean(axis=1) >= min_observed]
+    if fill == "zero":
+        return kept.fillna(0.0)
+    filled = kept.apply(lambda row: row.fillna(row.mean()), axis=1)
+    if fill == "zip_mean":
+        return filled
+    missing = kept.isna().to_numpy()
+    x = filled.to_numpy(float, copy=True)  # a writable copy: the gaps are overwritten in place
+    for _ in range(max_iter):
+        u, s, vt = np.linalg.svd(x, full_matrices=False)
+        recon = (u[:, :rank] * s[:rank]) @ vt[:rank]
+        step = np.max(np.abs(recon[missing] - x[missing])) if missing.any() else 0.0
+        x[missing] = recon[missing]
+        if step < tol:
+            break
+    return pd.DataFrame(x, index=kept.index, columns=kept.columns)
+
+
+def rent_svd(filled: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """SVD of the column-centered matrix (each month's average change across zips removed, so the components
+    describe how zips differ). Returns zip scores (U * S), singular values S, and time components Vt."""
+    x = filled.to_numpy(float)
+    u, s, vt = np.linalg.svd(x - x.mean(axis=0), full_matrices=False)
+    return u * s, s, vt
+
+
+def _silhouette(points: np.ndarray, labels: np.ndarray) -> float:
+    d = np.sqrt(((points[:, None, :] - points[None, :, :]) ** 2).sum(-1))
+    scores = []
+    for i, li in enumerate(labels):
+        own = labels == li
+        if own.sum() == 1:
+            scores.append(0.0)  # a single-point cluster has no defined silhouette
+            continue
+        a = d[i, own].sum() / (own.sum() - 1)
+        b = min(d[i, labels == lj].mean() for lj in set(labels) if lj != li)
+        scores.append((b - a) / max(a, b))
+    return float(np.mean(scores))
+
+
+def cluster(scores: np.ndarray, ks: list[int], seed: int = 0) -> tuple[dict[int, np.ndarray], dict[int, float]]:
+    """k-means (k-means++ start) for each k, with the mean silhouette of each clustering."""
+    from scipy.cluster.vq import kmeans2
+
+    labels, sil = {}, {}
+    for k in ks:
+        _, lab = kmeans2(scores, k, minit="++", rng=np.random.default_rng(seed))
+        labels[k], sil[k] = lab, _silhouette(scores, lab)
+    return labels, sil
