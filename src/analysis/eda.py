@@ -88,15 +88,33 @@ def count_modes(density: np.ndarray) -> int:
     return len(peaks)
 
 
+def robust_bw_factor(values: np.ndarray) -> float:
+    """Silverman's (1986) rule of thumb, 0.9 * min(sd, IQR / 1.34) * n^(-1/5), as a gaussian_kde bw_method
+    factor (the bandwidth divided by the sample sd).
+
+    The project's KDE bandwidth (chosen in notebooks/05_eda_kde.ipynb, Step 3). Scott's rule and scipy's "silverman" scale
+    the sd alone, which the long tails of log prices inflate, so they flatten the peak. The IQR ignores the
+    tails. When the IQR is 0 (most values identical), the sd alone is used, as Silverman recommends.
+    """
+    values = np.asarray(values, dtype=float)
+    values = values[np.isfinite(values)]
+    sd = values.std(ddof=1)
+    q75, q25 = np.percentile(values, [75, 25])
+    spread = min(sd, (q75 - q25) / 1.34) if q75 > q25 else sd
+    return 0.9 * spread / sd * len(values) ** -0.2
+
+
 def bandwidths(values: np.ndarray, factors: tuple[float, ...] = BW_FACTORS) -> pd.DataFrame:
-    """KDE of `values` under Scott's rule, Silverman's rule and multiples of Scott's: the bandwidth in data
-    units, the number of modes and where the highest one is. NaNs are dropped."""
+    """KDE of `values` under Scott's rule, scipy's Silverman rule (Scott x 1.059), Silverman's robust rule and
+    multiples of Scott's: the bandwidth in data units, the number of modes and where the highest one is.
+    NaNs are dropped."""
     values = np.asarray(values, dtype=float)
     values = values[np.isfinite(values)]
     if np.unique(values).size < 2:
         raise ValueError(f"need at least 2 distinct values for a KDE, got {np.unique(values).size}")
     scott = gaussian_kde(values, bw_method="scott").factor
-    rules = [("scott", "scott"), ("silverman", "silverman"), *((f"scott x {f}", scott * f) for f in factors)]
+    rules = [("scott", "scott"), ("silverman", "silverman"), ("silverman robust", robust_bw_factor(values)),
+             *((f"scott x {f}", scott * f) for f in factors)]
     sd = values.std(ddof=1)  # gaussian_kde scales its factor by the sample sd (ddof=1)
     rows = []
     for name, method in rules:

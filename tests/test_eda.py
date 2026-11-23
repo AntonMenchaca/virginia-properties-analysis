@@ -7,7 +7,7 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.eda import (
-    ACS_FEATURES, acs_features, bandwidths, count_modes, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
+    ACS_FEATURES, acs_features, bandwidths, count_modes, robust_bw_factor, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
 )
 from src.build.build_db import build_regions
 from src.build.clean.rules import EXCLUSION_FLAGS
@@ -138,8 +138,9 @@ def test_count_modes_ignores_tail_ripple():
 
 def test_bandwidths_find_two_modes_then_oversmooth():
     t = bandwidths(BIMODAL).set_index("rule")
-    assert list(t.index) == ["scott", "silverman", "scott x 0.25", "scott x 0.5", "scott x 1.0", "scott x 2.0",
-                             "scott x 4.0"]
+    assert list(t.index) == ["scott", "silverman", "silverman robust", "scott x 0.25", "scott x 0.5", "scott x 1.0",
+                             "scott x 2.0", "scott x 4.0"]
+    assert t.loc["silverman robust", "n_modes"] == 2
     assert t.loc["scott", "n_modes"] == 2 and t.loc["silverman", "n_modes"] == 2
     assert t.loc["scott x 4.0", "n_modes"] == 1
     assert t.loc["scott x 2.0", "bw"] == pytest.approx(2 * t.loc["scott", "bw"])
@@ -223,3 +224,26 @@ def test_acs_mask_low_reliability(acs_con):
 def test_rent_burden_denominator_excludes_not_computed(acs_con):
     # 100 renter households, 20 not computed, 40 at 30%+  ->  40 / 80
     assert acs_features(acs_con, 2024, "zcta").loc["22201", "rent_burden_30plus_share"] == pytest.approx(0.5)
+
+
+def robust_bw(v: np.ndarray) -> float:
+    """Silverman's (1986) rule of thumb, written out: 0.9 * min(sd, IQR / 1.34) * n^(-1/5)."""
+    iqr = np.subtract(*np.percentile(v, [75, 25]))
+    return 0.9 * min(v.std(ddof=1), iqr / 1.34) * len(v) ** -0.2
+
+
+def test_robust_bw_uses_iqr_when_tails_are_heavy():
+    v = np.random.default_rng(3).standard_t(3, 5000)  # heavy tails inflate the sd, not the IQR
+    assert robust_bw_factor(v) * v.std(ddof=1) == pytest.approx(robust_bw(v))
+    assert robust_bw_factor(v) < 0.9 * len(v) ** -0.2  # narrower than 0.9 x Scott
+
+
+def test_robust_bw_is_0_9_scott_for_normal_data():
+    v = np.random.default_rng(4).normal(0, 1, 20_000)
+    assert robust_bw_factor(v) / len(v) ** -0.2 == pytest.approx(0.9, abs=0.02)
+
+
+def test_robust_bw_falls_back_to_sd_when_iqr_is_zero():
+    # Most values identical (heaped): IQR 0 would give a zero width; Silverman's rule then uses the sd alone.
+    v = np.r_[np.full(900, 5.0), np.random.default_rng(5).normal(5, 1, 100)]
+    assert robust_bw_factor(v) == pytest.approx(0.9 * len(v) ** -0.2)
