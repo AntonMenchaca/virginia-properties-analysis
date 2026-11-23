@@ -83,10 +83,31 @@ Owner names, mailing addresses, and agent contact details are left out on purpos
 values, type checks, number ranges, placeholder codes, text variants, and links between
 tables. `src/helpers/analyze_csv.ipynb` walks through these checks for one CSV at a time.
 
-## Next
+### 6. Data cleaning
 
-Data cleaning. Rows are flagged with the reason they'd be excluded rather than deleted,
-so each analysis picks its own filters and every exclusion is backed by evidence.
+Rows are flagged with the reason they'd be excluded rather than deleted, so each analysis
+picks its own filters and every exclusion is backed by evidence.
+
+```
+uv run python -m src.build.build_clean
+```
+
+- Builds a `clean` schema in `data/va.duckdb`: a copy of every main table (`properties`,
+  `sales`, `tax_assessments`, `listings_sale`, `listings_sale_history`, `market_monthly`,
+  `acs`) with one extra column per rule. The main tables are only read; the build fingerprints
+  them before and after and fails if any changed.
+- Flags are TRUE (flagged), FALSE (checked, passed) or NULL (couldn't be judged, e.g. no
+  assessment to compare with). Nothing is deleted or overwritten.
+- `clean.sales.is_market_sale` is the one filter for arm's-length, single-parcel residential
+  sales: TRUE when every exclusion flag is FALSE or NULL. `attr_trust` says whether today's
+  bedrooms and year built describe the home as it was when it sold.
+- Data-derived cutoffs (fences, the multi-parcel distance and group size, the thin rent-cell
+  count) are computed from the data on every build and stored in `clean.rule_thresholds`, with
+  their sensitivity checks in `clean.build_notes`.
+- Outputs go to `data/phase2_clean/`: `decision_log.md` (every rule: why, its cutoff, what it
+  flagged) and one CSV per clean table.
+
+`src/build/clean_evidence.ipynb` derives each data-driven cutoff step by step, with plots.
 
 ## Layout
 
@@ -96,6 +117,7 @@ data/                        # gitignored
   raw/acs/<vintage>/<geo>/   # one JSON file per ACS table
   reference/                 # ZCTA–county relationship file, VA zip list
   phase1_transform/          # flattened CSVs
+  phase2_clean/              # clean tables as CSVs, plus decision_log.md
   va.duckdb
 src/
   config.py                  # paths, constants, API keys
