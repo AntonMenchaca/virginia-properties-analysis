@@ -156,6 +156,38 @@ uv run python -m src.build.build_clean
 
 `src/build/clean_evidence.ipynb` derives each data-driven cutoff step by step, with plots.
 
+### 7. Exploratory analysis (distributions)
+
+`notebooks/05_eda_kde.ipynb` looks at the shape of the data before any modeling: how prices and
+price per sqft are distributed, how that shifted from 2020 to 2024, and how the regions differ. It
+reads the `clean` schema read-only. It needs the Census cartographic county boundaries for its maps:
+
+```
+uv run python -m src.build.download_counties
+```
+
+Open the notebook with the project's virtual environment as its kernel and run it top to bottom. It
+writes 10 figures to `figures/05_eda/`, which is gitignored like `data/`, since the figures are built
+from RentCast data. Outputs are cleared before committing (`uv run python -m src.helpers.clear_outputs
+notebooks/05_eda_kde.ipynb`). The data pulls and statistics it uses are in `src/analysis/eda.py`, which
+the tests cover.
+
+What it settles for the later analysis (each with its evidence in the notebook):
+- **Population:** 2020–2024 market sales (`is_market_sale`), except homes whose square footage is
+  flagged implausible. Those include whole apartment buildings sold as one "Condo" or "Single Family".
+- **Scale:** log sale price and log price per sqft. The log removes nearly all the skew in every
+  region.
+- **KDE bandwidth:** Silverman's robust rule (`eda.robust_bw_factor`). Log prices have long tails that
+  make sd-based rules (Scott's) flatten the peak. Narrower widths only pick up price rounding.
+- **Regions:** 8 regions built from Virginia's 21 Planning District Commissions, for plots and summaries.
+  Prices differ as much within a region as between regions, so models use county or PDC.
+- **ACS features:** masked where their own margin of error, derived with the Census formulas, gives a
+  CV above 0.40. County level for comparisons across places.
+
+The notebook ends with the data gaps the later phases have to handle: sales no price rule can judge,
+thin zips, rent data that covers mostly metro zips and has RentCast source changes, and collinear
+ACS features.
+
 ## Layout
 
 ```
@@ -166,11 +198,14 @@ data/                        # gitignored
   phase1_transform/          # flattened CSVs
   phase2_clean/              # clean tables as CSVs, plus decision_log.md
   va.duckdb
+figures/<phase>/             # gitignored: saved plots, e.g. figures/05_eda/
+notebooks/                   # analysis notebooks, one per phase (outputs cleared)
 src/
   config.py                  # paths, constants, API keys
   rentcast.py                # RentCast client
   reference/                 # hand-built reference tables (county -> PDC -> region)
   fetch/                     # API pulls: run as src.fetch.<module>
   build/                     # raw JSON -> tables: run as src.build.<module>
+  analysis/                  # tested data pulls and statistics for the notebooks
   helpers/                   # CSV viewing, profiling and plots
 ```
