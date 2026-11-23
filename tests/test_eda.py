@@ -6,7 +6,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from src.analysis.eda import flag_removals, market_sales, rent_points, zip_coverage
+from src.analysis.eda import (
+    bandwidths, count_modes, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
+)
 from src.build.build_db import build_regions
 from src.build.clean.rules import EXCLUSION_FLAGS
 from tests.factories import insert
@@ -119,3 +121,46 @@ def test_zip_coverage_includes_zips_without_sales(eda_con):
     assert cov.loc["24999", "region"] == "Chesapeake Bay"
     assert cov.loc["22201", ["n_sales", "n_ppsf"]].tolist() == [3, 2]
     assert cov.loc["22201", "ppsf_share"] == pytest.approx(2 / 3)
+
+
+# Two peaks 2 apart (sd 0.5): Scott and Silverman resolve both; 4x Scott blurs them into one.
+BIMODAL = np.r_[np.random.default_rng(0).normal(0, 0.5, 2000), np.random.default_rng(1).normal(2, 0.5, 2000)]
+
+
+def test_count_modes_ignores_tail_ripple():
+    x = np.linspace(-5, 9, 512)
+    d = np.exp(-x**2 / 0.5) + np.exp(-(x - 4)**2 / 0.5) + 1e-5 * np.sin(40 * x)
+    assert count_modes(d) == 2
+
+
+def test_bandwidths_find_two_modes_then_oversmooth():
+    t = bandwidths(BIMODAL).set_index("rule")
+    assert list(t.index) == ["scott", "silverman", "scott x 0.25", "scott x 0.5", "scott x 1.0", "scott x 2.0",
+                             "scott x 4.0"]
+    assert t.loc["scott", "n_modes"] == 2 and t.loc["silverman", "n_modes"] == 2
+    assert t.loc["scott x 4.0", "n_modes"] == 1
+    assert t.loc["scott x 2.0", "bw"] == pytest.approx(2 * t.loc["scott", "bw"])
+    assert t.loc["scott x 1.0", "bw"] == pytest.approx(t.loc["scott", "bw"])
+    # bw is in data units: Scott's factor n^(-1/5) times the sample sd
+    assert t.loc["scott", "bw"] == pytest.approx(len(BIMODAL) ** -0.2 * BIMODAL.std(ddof=1))
+    assert t.loc["scott", "main_mode"] == pytest.approx(0, abs=0.15) or t.loc["scott", "main_mode"] == pytest.approx(2, abs=0.15)
+
+
+def test_bandwidths_drop_nans():
+    t = bandwidths(np.r_[BIMODAL, np.nan]).set_index("rule")
+    assert t.loc["scott", "bw"] == pytest.approx(len(BIMODAL) ** -0.2 * BIMODAL.std(ddof=1))
+
+
+def test_bandwidths_rejects_degenerate_input():  # Review Focus 3
+    with pytest.raises(ValueError, match="2 distinct"):
+        bandwidths(np.array([5.0, 5.0, 5.0]))
+
+
+def test_skew_table_log_removes_lognormal_skew():
+    price = np.random.default_rng(2).lognormal(12.5, 0.6, 5000)
+    df = pd.DataFrame({"g": "a", "sale_price": price, "log_price": np.log(price), "log_ppsf": np.log(price / 2000)})
+    t = skew_table(df, "g")
+    assert list(t.index) == ["a", "All"]
+    row = t.loc["a"]
+    assert row.n == 5000 and row.skew_price > 1 and abs(row.skew_log_price) < 0.1
+    assert row.skew_ppsf > 1 and abs(row.skew_log_ppsf) < 0.1
