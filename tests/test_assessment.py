@@ -250,3 +250,21 @@ def test_new_construction_left_out_of_fences(con):
     build(con, props, sales, tax)
     add_assessment_ratio_flag(con)
     assert flags(con)["old"] is True
+
+
+def test_no_fences_method_text(con):
+    # 2017 has 5 sales statewide: no fences at any level, and the stored method says so rather than
+    # naming a fallback that doesn't exist.
+    props, sales, tax = county_group(40, "51001")
+    for i in range(5):
+        pid = f"old-{i}"
+        props.append({"id": pid, "property_type": "Single Family", "county_fips": "51001", "zip_code": f"3{i:04d}",
+                      "year_built": 1950})
+        sales.append({"property_id": pid, "sale_date": date(2017, 6, 1), "sale_price": 200_000 + i})
+        tax.append({"property_id": pid, "year": 2017, "assessed_value": 180_000})
+    build(con, props, sales, tax)
+    add_assessment_ratio_flag(con)
+    methods = dict(con.execute("""
+        SELECT group_key, any_value(method) FROM clean.rule_thresholds
+        WHERE rule = 'flag_assessment_ratio' AND group_key IN ('51001|2017|0', 'state|2017|0') GROUP BY 1""").fetchall())
+    assert len(methods) == 2 and all("no fences" in m for m in methods.values())

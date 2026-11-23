@@ -30,6 +30,7 @@ NEW_CONSTRUCTION_YEARS = 1
 GROUP_COLS = ["county_fips_final", "sale_year", "assessment_offset"]
 STATE_COLS = ["sale_year", "assessment_offset"]
 SENSITIVITY_K = (1.5, 3.0)
+NO_FENCES = f"no fences: fewer than {MIN_GROUP_N} sales statewide for this year and offset; not judged"
 
 
 def pair_assessments(con: duckdb.DuckDBPyConnection) -> None:
@@ -144,14 +145,14 @@ def record_fences(con: duckdb.DuckDBPyConnection, by_group: pd.DataFrame, by_sta
     for row in by_group.itertuples():
         key = f"{row.county_fips_final}|{row.sale_year}|{row.assessment_offset}"
         source = "fallback to state year x offset" if row.used_fallback else "own group"
-        method = f"{IQR_K}xIQR of ln(price / assessment), {source}"
+        method = NO_FENCES if pd.isna(row.lo) else f"{IQR_K}xIQR of ln(price / assessment), {source}"
         for name in ("lo", "hi"):
             value = getattr(row, name)
             record_threshold(con, RULE, name, None if pd.isna(value) else float(value),
                              group_key=key, n=int(row.n), method=method)
     for row in by_state.itertuples():
         key = f"state|{row.sale_year}|{row.assessment_offset}"
-        method = f"{IQR_K}xIQR of ln(price / assessment), state year x offset"
+        method = NO_FENCES if pd.isna(row.lo) else f"{IQR_K}xIQR of ln(price / assessment), state year x offset"
         for name in ("lo", "hi"):
             value = getattr(row, name)
             record_threshold(con, RULE, name, None if pd.isna(value) else float(value),

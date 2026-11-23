@@ -75,3 +75,11 @@ def test_checksums_detect_change(con):
     after = table_checksums(con)
     assert before["sales"][0] == after["sales"][0] == 2
     assert before["sales"][1] != after["sales"][1]
+
+
+def test_checksums_cover_every_main_table(con):
+    # Not only the tables the clean build copies: reference tables like zips are read too.
+    insert(con, "zips", [{"zcta": "22201"}])
+    before = table_checksums(con)
+    con.execute("UPDATE main.zips SET zcta = '22202'")
+    assert "zips" in before and before["zips"] != table_checksums(con)["zips"]

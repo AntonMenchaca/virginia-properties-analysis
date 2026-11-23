@@ -165,3 +165,10 @@ def test_zip_not_va(con):
         {"id": "va", "zip_code": "22201"}, {"id": "wv", "zip_code": "26205"}, {"id": "null", "zip_code": None},
     ], "flag_zip_not_va")
     assert out == {"va": False, "wv": True, "null": None}
+
+
+def test_zip_not_va_ignores_null_zcta(con):
+    # A NULL zcta in the reference list must not turn every comparison into NULL (NOT IN would).
+    insert(con, "zips", [{"zcta": None}])
+    out = flags(con, [{"id": "va", "zip_code": "22201"}, {"id": "wv", "zip_code": "26205"}], "flag_zip_not_va")
+    assert out == {"va": False, "wv": True}

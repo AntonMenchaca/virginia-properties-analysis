@@ -86,14 +86,18 @@ def record_note(con: duckdb.DuckDBPyConnection, topic: str, value: str) -> None:
 
 
 def table_checksums(con: duckdb.DuckDBPyConnection, schema: str = "main") -> dict[str, tuple[int, int]]:
-    """Row count and an order-independent hash of every row, for each base table in `schema`."""
-    present = {r[0] for r in con.execute(
-        "SELECT table_name FROM information_schema.tables WHERE table_schema = ?", [schema]
-    ).fetchall()}
+    """Row count and an order-independent hash of every row, for every base table in `schema`.
+
+    Every table, not only the ones the clean build copies: reference tables (zips, zip_county...)
+    are read by the rules too, so a change to any of them must show.
+    """
+    tables = [r[0] for r in con.execute(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = ? AND table_type = 'BASE TABLE' ORDER BY 1",
+        [schema],
+    ).fetchall()]
     sums = {}
-    for table in KEYS:
-        if table in present:
-            # hash(t) hashes the whole row as a struct; bit_xor makes the result independent of row order.
-            n, h = con.execute(f"SELECT count(*), coalesce(bit_xor(hash(t)), 0) FROM {schema}.{table} AS t").fetchone()
-            sums[table] = (n, h)
+    for table in tables:
+        # hash(t) hashes the whole row as a struct; bit_xor makes the result independent of row order.
+        n, h = con.execute(f"SELECT count(*), coalesce(bit_xor(hash(t)), 0) FROM {schema}.{table} AS t").fetchone()
+        sums[table] = (n, h)
     return sums

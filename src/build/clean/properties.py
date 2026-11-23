@@ -193,6 +193,6 @@ def add_plausibility_flags(con: duckdb.DuckDBPyConnection) -> None:
     for column, condition in checks.items():
         add_column(con, "properties", column, "BOOLEAN", f"SELECT id, ({condition}) AS value FROM {CLEAN}.properties", ["id"])
     add_column(con, "properties", "flag_zip_not_va", "BOOLEAN", f"""
-        SELECT id, zip_code NOT IN (SELECT zcta FROM main.zips) AS value
+        SELECT id, zip_code NOT IN (SELECT zcta FROM main.zips WHERE zcta IS NOT NULL) AS value
         FROM {CLEAN}.properties WHERE zip_code IS NOT NULL
     """, ["id"])
