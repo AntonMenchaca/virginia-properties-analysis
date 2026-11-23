@@ -13,8 +13,9 @@ import httpx
 from src.config import RAW_DIR, VA_STATE_FIPS, require_env
 
 ACS_DIR = RAW_DIR / "acs"
-# 2024 = the 2020–2024 5-year estimates. Add 2019 to pull the 2015–2019 baseline.
-VINTAGES = [2024]
+# 2024 = the 2020–2024 5-year estimates; 2019 = the 2015–2019 baseline, measured before the growth
+# being explained, so drivers of 2020–2024 growth aren't read from the same years.
+VINTAGES = [2019, 2024]
 TABLES = {
     "B25064": "Median gross rent",
     "B25077": "Median home value",

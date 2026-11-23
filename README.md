@@ -46,7 +46,7 @@ never sent again), throttled to 15 requests/s, retried on 429/5xx, and logged to
 | `/properties` | `src.fetch.fetch_properties` | Statewide, split into 14-day `saleDateRange` windows (one-day overlaps); windows over 5,000 records split in half | 723,969 properties sold since late 2019, with sale history, tax assessments and house features |
 | `/listings/sale` | `src.fetch.fetch_listings` | Statewide inactive listings, 7-day `daysOld` windows; oversized windows split in half | 484,600 listings |
 | `/markets` | `src.fetch.fetch_markets` | One call per VA zip | Monthly rent stats from Apr 2020 and sale stats from Jan 2024; 860 of 903 zips returned data |
-| Census ACS | `src.fetch.fetch_acs` | 14 whole tables (`group(<table>)`), 2020–2024 5-year | 133 counties and 907 ZCTAs |
+| Census ACS | `src.fetch.fetch_acs` | 14 whole tables (`group(<table>)`), 2020–2024 5-year, plus the 2015–2019 baseline | 133 counties; 907 ZCTAs (887 in 2015–2019, which uses 2010 ZCTA boundaries) |
 
 Run each with `uv run python -m <module>`; each module's docstring lists quick-test flags.
 `src/fetch/fetch_pipeline.ipynb` runs the pulls in order.
@@ -70,7 +70,7 @@ windows are removed by `id`; nothing else is filtered.
 | `listings_sale` | 484,600 | listing |
 | `listings_sale_history` | 49,150 | listing event |
 | `market_monthly` | 310,617 | zip × month × bedroom count, sale or rental |
-| `acs` | 83,200 | geography × ACS variable (Census special codes become NULL) |
+| `acs` | 164,800 | vintage × geography × ACS variable (Census special codes become NULL) |
 | `acs_variables` | 80 | ACS variable, with a readable name and label |
 | `zips`, `zip_county` | 907, 1,314 | ZCTA; ZCTA × county overlap |
 | `request_log` | 3,656 | RentCast call |
