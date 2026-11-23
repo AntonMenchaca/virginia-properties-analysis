@@ -51,6 +51,7 @@ def eda_con(con):
         sale("in"),
         sale("sqft_bad", price_per_sqft=50.0),
         sale("no_region", county_fips_final=None, sale_price=300_000),
+        sale("no_sqft", price_per_sqft=None),
         sale("not_market", is_market_sale=False, flag_nominal_price=True),
         sale("two_flags", is_market_sale=False, flag_nominal_price=True, flag_multi_parcel=True),
         sale("pre", sale_date=date(2019, 6, 1), period="pre_2020"),
@@ -58,7 +59,7 @@ def eda_con(con):
     ])
     clean_table(con, "properties", CLEAN_PROPERTIES, [
         {"id": "in", "flag_sqft_implausible": False}, {"id": "sqft_bad", "flag_sqft_implausible": True},
-        {"id": "no_region", "flag_sqft_implausible": None},
+        {"id": "no_region", "flag_sqft_implausible": None}, {"id": "no_sqft", "flag_sqft_implausible": None},
     ])
     clean_table(con, "market_monthly", CLEAN_MARKET, [
         {"zip_code": "22201", "kind": "rental", "month": date(2020, 4, 1), "average": 2000.0, "flag_thin_cell": False},
@@ -73,8 +74,9 @@ def eda_con(con):
 
 
 def test_market_sales_population(eda_con):
-    # Out: not market sales, and a market sale before 2020.
-    assert set(market_sales(eda_con).property_id) == {"in", "sqft_bad", "no_region"}
+    # Out: not market sales, a market sale before 2020, and a home whose square footage is implausible
+    # (such records include whole apartment buildings sold as one "Condo").
+    assert set(market_sales(eda_con).property_id) == {"in", "no_region", "no_sqft"}
 
 
 def test_market_sales_region_and_year(eda_con):
@@ -88,11 +90,12 @@ def test_market_sales_keeps_unmatched_county(eda_con):  # Review Focus 1
     assert pd.isna(row.region) and row.log_price == pytest.approx(np.log(300_000))
 
 
-def test_market_sales_ppsf_needs_plausible_sqft(eda_con):  # Review Focus 2
+def test_market_sales_ppsf(eda_con):  # Review Focus 2
     df = market_sales(eda_con).set_index("property_id")
-    assert np.isnan(df.loc["sqft_bad", "log_ppsf"]) and not np.isnan(df.loc["sqft_bad", "log_price"])
     assert df.loc["in", "log_ppsf"] == pytest.approx(np.log(200.0))
-    # no properties-table verdict (NULL) is not a reason to drop price per sqft
+    # no square footage: the sale stays, with no price per sqft
+    assert np.isnan(df.loc["no_sqft", "log_ppsf"]) and df.loc["no_sqft", "log_price"] == pytest.approx(np.log(400_000))
+    # no properties-table verdict (NULL) is not a reason to drop the sale
     assert df.loc["no_region", "log_ppsf"] == pytest.approx(np.log(200.0))
 
 

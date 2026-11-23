@@ -1,8 +1,10 @@
 """Data pulls and statistics for the Phase 5 EDA (notebooks/05_eda_kde.ipynb). Read-only on the database.
 
-The population is every market sale in the study window: clean.sales.is_market_sale AND
-period = '2020_2024'. Price per sqft is left out (NaN) where the property's square footage is
-implausible, since the ratio would then measure the bad sqft, not the price.
+The population is every market sale in the study window (clean.sales.is_market_sale AND
+period = '2020_2024') whose property's square footage isn't flagged implausible. The registry tags
+flag_sqft_implausible for Phases 5, 7 and 8, and the records it catches include whole apartment buildings
+sold as one "Condo" or "Single Family" ($47M-$123M, 190,000+ sqft), which aren't homes. A sale with no
+square footage stays in, with no price per sqft.
 """
 
 import duckdb
@@ -22,17 +24,17 @@ MODE_PROMINENCE = 0.01
 
 
 def market_sales(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
-    """One row per 2020-2024 market sale, with log price, log price per sqft and region."""
+    """One row per 2020-2024 market sale of a home with plausible (or unknown) square footage, with log price,
+    log price per sqft and region."""
     # LEFT JOINs: a sale with no county or no region stays in, with region NULL, so it gets counted.
     return con.execute("""
         SELECT s.property_id, s.sale_date, year(s.sale_date) AS year, s.property_type,
                s.county_fips_final AS county_fips, r.pdc_name, r.region, s.zip_code, s.latitude, s.longitude,
-               s.sale_price, ln(s.sale_price) AS log_price,
-               CASE WHEN NOT coalesce(p.flag_sqft_implausible, FALSE) THEN ln(s.price_per_sqft) END AS log_ppsf
+               s.sale_price, ln(s.sale_price) AS log_price, ln(s.price_per_sqft) AS log_ppsf
         FROM clean.sales s
         LEFT JOIN clean.properties p ON p.id = s.property_id
         LEFT JOIN main.county_region r ON r.county_fips = s.county_fips_final
-        WHERE s.is_market_sale AND s.period = '2020_2024'
+        WHERE s.is_market_sale AND s.period = '2020_2024' AND NOT coalesce(p.flag_sqft_implausible, FALSE)
         ORDER BY s.property_id, s.sale_date
     """).df()
 
