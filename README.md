@@ -73,9 +73,16 @@ windows are removed by `id`; nothing else is filtered.
 | `acs` | 164,800 | vintage × geography × ACS variable (Census special codes become NULL) |
 | `acs_variables` | 80 | ACS variable, with a readable name and label |
 | `zips`, `zip_county` | 907, 1,314 | ZCTA; ZCTA × county overlap |
+| `county_region` | 133 | county or independent city, with its Planning District Commission and region |
 | `request_log` | 3,656 | RentCast call |
 
 Owner names, mailing addresses, and agent contact details are left out on purpose.
+
+`county_region` comes from `src/reference/va_county_regions.csv`, the one hand-built reference file. It is
+committed because Virginia's PDC roster is a web page, not a download (sources in `src/config.py`). The 21
+PDCs roll up into 8 regions, each PDC going to the metro area most of its 2020–2024 market sales are in.
+Five counties belong to two PDCs; each goes to the one that shares its metro area. Join on
+`clean.sales.county_fips_final`.
 
 ### 5. Profile the data
 
@@ -126,6 +133,7 @@ data/                        # gitignored
 src/
   config.py                  # paths, constants, API keys
   rentcast.py                # RentCast client
+  reference/                 # hand-built reference tables (county -> PDC -> region)
   fetch/                     # API pulls: run as src.fetch.<module>
   build/                     # raw JSON -> tables: run as src.build.<module>
   helpers/                   # CSV viewing, profiling and plots

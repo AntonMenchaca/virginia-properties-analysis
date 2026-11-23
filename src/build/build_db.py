@@ -3,6 +3,7 @@
 Rebuilds every table in data/va.duckdb:
 
 - zips, zip_county: the VA ZCTA reference files
+- county_region: each county or city's Planning District Commission and analysis region
 - properties: one row per property, deduped by id
 - property_features: one row per property that has a features object; NULL = not in county records
 - sales: one row per sale, from each property's sale history plus its last sale
@@ -30,7 +31,7 @@ import duckdb
 import pyarrow as pa
 
 from src.build.helpers.acs_variable_mapping import ACS_TABLES, ACS_VARIABLES
-from src.config import DB_PATH, RAW_DIR, REFERENCE_DIR, VA_STATE_ABBR
+from src.config import DB_PATH, RAW_DIR, REFERENCE_DIR, REGIONS_CSV, VA_STATE_ABBR
 
 RENTCAST_DIR = RAW_DIR / "rentcast"
 ACS_DIR = RAW_DIR / "acs"
@@ -204,6 +205,13 @@ def build_reference(con: duckdb.DuckDBPyConnection) -> None:
         CREATE OR REPLACE TABLE zip_county AS
         SELECT * FROM read_csv('{REFERENCE_DIR / "va_zcta_county.csv"}',
                                types={{'zcta': 'VARCHAR', 'county_fips': 'VARCHAR'}})
+    """)
+
+
+def build_regions(con: duckdb.DuckDBPyConnection) -> None:
+    con.execute(f"""
+        CREATE OR REPLACE TABLE county_region AS
+        SELECT * FROM read_csv('{REGIONS_CSV}', types={{'county_fips': 'VARCHAR'}})
     """)
 
 
@@ -548,6 +556,7 @@ def build_request_log(con: duckdb.DuckDBPyConnection) -> None:
 def main() -> None:
     with duckdb.connect(str(DB_PATH)) as con:
         build_reference(con)
+        build_regions(con)
         build_properties(con)
         build_listings(con)
         build_markets(con)
@@ -556,7 +565,7 @@ def main() -> None:
         build_request_log(con)
 
         print()
-        tables = ("zips", "zip_county", "properties", "property_features", "sales", "tax_assessments",
+        tables = ("zips", "zip_county", "county_region", "properties", "property_features", "sales", "tax_assessments",
                   "listings_sale", "listings_sale_history", "market_monthly", "acs", "acs_variables",
                   "request_log")
         for table in tables:

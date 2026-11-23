@@ -21,6 +21,13 @@ VA_STATE_ABBR = "VA"
 # 95 counties + 38 independent cities
 VA_COUNTY_EQUIVALENTS = 133
 
+# Each county or city's Planning District Commission and analysis region. Hand-built (committed, since the
+# roster is a web page, not a file): PDCs from https://www.vapdc.org/pdc-directory, numbers from
+# https://www.vapdc.org/pdc-map. Each PDC goes to the region of the metro area (Census 2023 CBSA delineation)
+# most of its 2020-2024 market sales are in; a county VAPDC lists under two PDCs goes to the one whose sales
+# share its metro area (the note column says which).
+REGIONS_CSV = ROOT / "src" / "reference" / "va_county_regions.csv"
+
 # Census TIGER/Line county boundaries, for assigning a county to properties from their coordinates.
 TIGER_COUNTY_URL = "https://www2.census.gov/geo/tiger/TIGER2024/COUNTY/tl_2024_us_county.zip"
 TIGER_COUNTY_PATH = REFERENCE_DIR / "tl_2024_us_county.zip"
