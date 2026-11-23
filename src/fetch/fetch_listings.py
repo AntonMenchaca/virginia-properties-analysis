@@ -22,6 +22,7 @@ import time
 from datetime import date, timedelta
 
 from src.config import LISTINGS_DAYS_OLD_MAX, LISTINGS_DAYS_OLD_MIN, VA_STATE_ABBR
+from src.fetch import scrub_pii
 from src.rentcast import BudgetExceeded, RentCastClient
 
 ENDPOINTS = {"sale": "listings/sale", "rental": "listings/rental/long-term"}
@@ -97,6 +98,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Done. {n_records:,} listings (one-day overlaps included). API calls this run: {rc.calls_made}")
     if failed:
         print(f"{len(failed)} windows failed: {failed}. Re-run the same command to retry them.")
+    scrub_pii.main()  # agent, office and builder details never stay on disk
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ import argparse
 import time
 
 from src.config import PROPERTIES_MAX_DAYS_SINCE_SALE, VA_STATE_ABBR
+from src.fetch import scrub_pii
 from src.rentcast import PAGE_SIZE, RentCastClient
 
 # Starting window size in days. A window holding more than MAX_WINDOW_RECORDS is split
@@ -67,6 +68,7 @@ def main(argv: list[str] | None = None) -> None:
             n_records += pull_window(rc, lo, hi)
 
     print(f"Done. {n_records:,} records (one-day overlaps included). API calls this run: {rc.calls_made}")
+    scrub_pii.main()  # owner names and mailing addresses never stay on disk
 
 
 if __name__ == "__main__":

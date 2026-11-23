@@ -21,6 +21,7 @@ from collections import Counter
 from datetime import date
 
 from src.config import DATA_DIR, VA_STATE_ABBR
+from src.fetch import scrub_pii
 from src.rentcast import PAGE_SIZE, BudgetExceeded, RentCastClient
 
 MAX_CALLS = 10
@@ -140,6 +141,7 @@ def main() -> None:
 
     RESULTS_PATH.write_text(json.dumps(results, indent=2))
     print(f"\n{rc.calls_made} API calls. Full results saved to {RESULTS_PATH}")
+    scrub_pii.main()  # the probe caches /properties and listing pages too
 
 
 if __name__ == "__main__":

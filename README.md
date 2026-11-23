@@ -51,6 +51,23 @@ never sent again), throttled to 15 requests/s, retried on 429/5xx, and logged to
 Run each with `uv run python -m <module>`; each module's docstring lists quick-test flags.
 `src/fetch/fetch_pipeline.ipynb` runs the pulls in order.
 
+**Personal data is scrubbed from the raw files after every pull.** `src.fetch.scrub_pii` removes the
+fields below from every cached RentCast response. The properties, listings and probe pulls run it
+when they finish; you can also run it on its own with `uv run python -m src.fetch.scrub_pii`. It
+rewrites each file in place, so the cache-first client still finds it and never calls RentCast again.
+Each run appends what it removed to `data/raw/rentcast/pii_scrub_log.jsonl`, and a second run removes
+nothing. Apart from these fields, the raw files are exactly as received.
+
+| Removed from | Fields | Why |
+|---|---|---|
+| `/properties` | `owner.names`, `owner.mailingAddress` | Who owns the home and where they get mail: personal data, and no step uses it. `owner.type` (Individual / Organization) stays. |
+| `/listings/sale` (and long-term rental, if pulled) | `listingAgent`, `listingOffice` | Agents' and brokerages' names, emails, phones and websites: personal data (many brokerages are named after a person), and no step uses it. |
+| same | `builder` (name, development, phone), `mlsNumber` | No step needs them. |
+
+The first scrub (2026-11-23) removed owner names from 675,827 property records, mailing addresses
+from 672,442, and agent details from 60,057 listings. Rebuilt from the scrubbed files, every table
+is identical to before, except for the listing columns that were dropped with these fields.
+
 ### 4. Load the raw data
 
 Two loaders flatten the nested JSON into tables, as-is. Duplicates from the overlapping
@@ -76,7 +93,26 @@ windows are removed by `id`; nothing else is filtered.
 | `county_region` | 133 | county or independent city, with its Planning District Commission and region |
 | `request_log` | 3,656 | RentCast call |
 
-Owner names, mailing addresses, and agent contact details are left out on purpose.
+#### What the load leaves out
+
+The load drops no row for its content. It leaves out only repeats and records outside Virginia, and
+it leaves out fields no step uses.
+
+| Rows not loaded | How many | Why |
+|---|---|---|
+| Repeated `/properties` ids | 21,000 of 744,969 records | Overlapping sale-date windows return the same property twice; the first copy is kept |
+| Repeated listing ids | 6,113 of 490,713 records | Same, for the overlapping `daysOld` windows |
+| The probe's leftover pages | 3 properties files, 2 listings files | Probe queries (checking history depth and paging), not bulk-pull windows |
+| `/markets` responses that aren't 200 | 43 of 903 zips | RentCast had no market data for them |
+| ACS ZCTAs outside Virginia | all but 907 (2020–2024) / 887 (2015–2019) | Since 2020 the API can't filter ZCTAs by state, so the pull is national |
+
+| Fields not loaded | Why |
+|---|---|
+| The scrubbed fields above | Not in the raw files any more |
+| `addressLine1`, `addressLine2`, `state` | Repeat `formattedAddress`; `stateFips` + `countyFips` become `county_fips` |
+| `assessorID`, `legalDescription` | Parcel identifiers no step uses |
+| `/properties` history events other than `Sale` | Every event in the data is a sale |
+| `/markets` medians, per-sqft values, days on market, new-listing counts, property-type splits and the current-month snapshot | Not loaded so far. The medians and property-type splits exist only for some months (37% of rental zip-months, 80% of sale zip-months). Worth revisiting for rent growth |
 
 `county_region` comes from `src/reference/va_county_regions.csv`, the one hand-built reference file. It is
 committed because Virginia's PDC roster is a web page, not a download (sources in `src/config.py`). The 21

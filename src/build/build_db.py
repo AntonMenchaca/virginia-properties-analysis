@@ -122,10 +122,6 @@ LISTINGS_SALE_SCHEMA = pa.schema([
     ("last_seen_date", pa.date32()),
     ("days_on_market", pa.int32()),
     ("mls_name", pa.string()),
-    ("mls_number", pa.string()),
-    ("listing_office", pa.string()),
-    ("builder_name", pa.string()),
-    ("builder_development", pa.string()),
     ("hoa_fee", pa.float64()),
 ])
 # One row per entry in a listing's history; the latest one repeats the listings_sale row.
@@ -239,7 +235,7 @@ def property_row(r: dict) -> dict:
         "last_sale_price": to_int(r.get("lastSalePrice")),
         "hoa_fee": (r.get("hoa") or {}).get("fee"),
         "owner_occupied": r.get("ownerOccupied"),
-        # Owner names and mailing addresses are left out on purpose.
+        # Owner names and mailing addresses are scrubbed from the raw files (src.fetch.scrub_pii).
         "owner_type": (r.get("owner") or {}).get("type"),
     }
 
@@ -368,7 +364,6 @@ def listing_records() -> Iterator[dict]:
 
 def listing_row(r: dict) -> dict:
     state_fips, county_fips = r.get("stateFips"), r.get("countyFips")
-    builder = r.get("builder") or {}
     return {
         "id": r["id"],
         "formatted_address": r.get("formattedAddress"),
@@ -393,11 +388,7 @@ def listing_row(r: dict) -> dict:
         "last_seen_date": to_date(r.get("lastSeenDate")),
         "days_on_market": to_int(r.get("daysOnMarket")),
         "mls_name": r.get("mlsName"),
-        "mls_number": r.get("mlsNumber"),
-        # Agent and office contact details (names, phones, emails) are left out on purpose.
-        "listing_office": (r.get("listingOffice") or {}).get("name"),
-        "builder_name": builder.get("name"),
-        "builder_development": builder.get("development"),
+        # Agent, office, builder and MLS number are scrubbed from the raw files (src.fetch.scrub_pii).
         "hoa_fee": (r.get("hoa") or {}).get("fee"),
     }
 
