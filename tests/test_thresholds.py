@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from src.build.clean.thresholds import (
-    density_ratio_cutoff, grouped_iqr_fences, iqr_fences, permutation_k, plateau_min_count,
+    density_ratio_cutoff, grouped_iqr_fences, iqr_fences, permutation_k,
 )
 
 
@@ -104,19 +104,3 @@ def test_permutation_k_raises_when_no_size_beats_chance():
     permuted = [Counter({2: 900, 3: 0}), Counter({2: 900, 3: 4})]  # mean 2 > 1.0, and nothing larger observed
     with pytest.raises(ValueError):
         permutation_k(observed, permuted, max_share=0.01)
-
-
-def test_plateau():
-    counts, changes = [], []
-    for c, median in zip([1, 2, 3, 4, 5], [0.5, 0.3, 0.12, 0.105, 0.10]):
-        counts += [c] * 3
-        changes += [median] * 3
-    counts += [30, 40, 50]
-    changes += [0.10, 0.10, 0.10]  # reference median 0.10; tolerance 10% -> at most 0.11
-    assert plateau_min_count(np.array(counts), np.array(changes), ref_min=30, tolerance=0.10) == 4
-
-
-def test_plateau_requires_every_higher_count_to_stay_low():
-    counts = np.array([1, 2, 3, 30, 31])
-    changes = np.array([0.10, 0.50, 0.10, 0.10, 0.10])  # count 1 is low, but count 2 jumps back up
-    assert plateau_min_count(counts, changes, ref_min=30, tolerance=0.10) == 3

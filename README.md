@@ -101,9 +101,13 @@ uv run python -m src.build.build_clean
 - `clean.sales.is_market_sale` is the one filter for arm's-length, single-parcel residential
   sales: TRUE when every exclusion flag is FALSE or NULL. `attr_trust` says whether today's
   bedrooms and year built describe the home as it was when it sold.
-- Data-derived cutoffs (fences, the multi-parcel distance and group size, the thin rent-cell
-  count) are computed from the data on every build and stored in `clean.rule_thresholds`, with
-  their sensitivity checks in `clean.build_notes`.
+- Data-derived cutoffs (fences, the multi-parcel distance and group size) are computed from the
+  data on every build and stored in `clean.rule_thresholds`, with their sensitivity checks in
+  `clean.build_notes`. Fixed cutoffs, such as the 30-listing minimum for a rent cell, state
+  their reason.
+- `clean.market_monthly.flag_rent_break` marks months where a zip's rent series jumps (RentCast
+  source changes). Measure rent growth within a zip between flags, and build regional series
+  from zip-level changes, not one listing-weighted mean across zips.
 - Outputs go to `data/phase2_clean/`: `decision_log.md` (every rule: why, its cutoff, what it
   flagged) and one CSV per clean table.
 

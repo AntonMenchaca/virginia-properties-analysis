@@ -4,7 +4,6 @@
   k = 3 ("far out"): a flag means implausible, not just unusual.
 - density_ratio_cutoff: the distance below which grouped pairs are much more common than chance.
 - permutation_k: the smallest group size that chance (shuffled data) almost never produces.
-- plateau_min_count: the smallest count at which month-to-month noise has settled.
 """
 
 from collections import Counter
@@ -105,24 +104,3 @@ def permutation_k(observed: Counter[int], permuted: list[Counter[int]], max_shar
         if n_observed and mean_permuted < max_share * n_observed:
             return s
     raise ValueError("no group size is rare enough under permutation")
-
-
-def plateau_min_count(counts: np.ndarray, abs_changes: np.ndarray, ref_min: int = 30, tolerance: float = 0.10) -> int:
-    """Smallest count from which every higher count's median change is within tolerance of the reference.
-
-    The reference is the median change among cells with at least ref_min listings. Returns ref_min
-    if no smaller count qualifies.
-    """
-    df = pd.DataFrame({"count": counts, "change": abs_changes}).dropna()
-    reference = df.loc[df["count"] >= ref_min, "change"]
-    if reference.empty:
-        raise ValueError(f"no cells with at least {ref_min} listings to use as the reference")
-    limit = reference.median() * (1 + tolerance)
-    medians = df[df["count"] < ref_min].groupby("count")["change"].median().sort_index()
-
-    answer = ref_min
-    for c in reversed(medians.index):  # walk down from the largest count while medians stay low
-        if medians[c] > limit:
-            break
-        answer = int(c)
-    return answer

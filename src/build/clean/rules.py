@@ -2,7 +2,7 @@
 
 Each rule names one output column. Where one function adds several columns, the first rule runs
 it and the rules after it depend on that rule and do nothing themselves. Rules that need a
-data-derived cutoff (D, k, n*) derive it inside apply, so the cutoff always comes from this build's
+data-derived cutoff (D, k, the rent-break fences) derive it inside apply, so the cutoff always comes from this build's
 data. The county columns and their evidence notes come from build_clean (they need the TIGER
 shapes) before any rule runs.
 """
@@ -49,7 +49,7 @@ def _market_sale(con) -> None:
 
 
 def _thin_cells(con) -> None:
-    area.add_market_flags(con, area.derive_thin_cell_min(con))
+    area.add_market_flags(con, area.record_thin_cell_min(con))
 
 
 RULES: list[Rule] = [
@@ -122,8 +122,16 @@ RULES: list[Rule] = [
          f"fixed: {sales_basic.WINDOW_START} to {sales_basic.WINDOW_END}", (5, 7, 8), area.add_listing_period),
     # Market history
     Rule("flag_thin_cell", "market_monthly", "flag", "a zip's monthly average rent backed by too few listings to "
-         "be steady month to month", "data-derived: n* from the median month-to-month change by listing count",
+         "be steady month to month", f"fixed convention: under {area.THIN_MIN} listings. Noise falls steadily with the "
+         "listing count and never levels off, so no count can be derived (rent_noise_by_listings note)",
          (5, 6), _thin_cells),
+    Rule("flag_rent_break", "market_monthly", "flag", "the month a zip's rent series jumps in level, or its listing "
+         "count jumps, far more than is normal for a cell its size (RentCast source changes): growth shouldn't be "
+         "measured across it",
+         f"data-derived: {area.IQR_K}xIQR fences per series type (all bedrooms / bedroom split) x listing band, from "
+         f"2020-2024 month-to-month log changes; rent judged where both months have {area.RENT_MIN_LISTINGS}+ "
+         f"listings, listing count where both have {area.COUNT_MIN_LISTINGS}+", (5, 6), area.add_rent_breaks,
+         depends_on=("flag_thin_cell",)),
     Rule("flag_sale_stats_window", "market_monthly", "flag", "sale statistics exist only from January 2024, so they "
          "can't measure 2020-2024 growth (a 2024 cross-check only)", "fixed: every sale row", (5, 6), _noop,
          depends_on=("flag_thin_cell",)),
