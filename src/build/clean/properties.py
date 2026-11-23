@@ -37,7 +37,13 @@ UNIT_PATTERN = r"(?i)(\b(unit|apt|lot|ste|suite|bldg|fl)\b|#)\s*[^,\s]+"
 DUPLICATE_FAR_M = 50
 # Fixed plausibility bounds (not data-derived): values outside are almost certainly data errors.
 SQFT_MIN, SQFT_MAX = 200, 15_000
+# More than 10 bedrooms is rare but real in big houses; it's impossible only when the floor area can't
+# hold them. Building codes set 70 sqft as the smallest habitable room (IRC R304.1), and a home also
+# needs a kitchen, bathrooms and halls, so under 100 sqft per bedroom can't be right. Among in-scope
+# 11+ bedroom records nothing falls between 80 and 183 sqft per bedroom: below the gap are values like
+# 482 bedrooms in 482 sqft (the square footage copied into bedrooms); above it, large houses.
 BEDROOMS_MAX = 10
+MIN_SQFT_PER_BEDROOM = 100
 # 2026 is the year of the pull, so later years haven't happened; Jamestown (1607) was the first
 # permanent English settlement in Virginia, so no house predates it.
 YEAR_BUILT_MIN, YEAR_BUILT_MAX = 1607, 2026
@@ -187,7 +193,8 @@ def add_plausibility_flags(con: duckdb.DuckDBPyConnection) -> None:
     """Fixed bounds on attributes; each flag is NULL when its input is NULL (nothing to judge)."""
     checks = {
         "flag_sqft_implausible": f"square_footage < {SQFT_MIN} OR square_footage > {SQFT_MAX}",
-        "flag_bedrooms_implausible": f"bedrooms > {BEDROOMS_MAX}",
+        "flag_bedrooms_implausible": f"""CASE WHEN bedrooms <= {BEDROOMS_MAX} THEN FALSE
+                                            WHEN square_footage > 0 THEN square_footage / bedrooms < {MIN_SQFT_PER_BEDROOM} END""",
         "flag_year_built_implausible": f"year_built < {YEAR_BUILT_MIN} OR year_built > {YEAR_BUILT_MAX}",
     }
     for column, condition in checks.items():

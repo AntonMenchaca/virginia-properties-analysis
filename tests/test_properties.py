@@ -144,11 +144,20 @@ def test_sqft_bounds(con):
 
 
 def test_bedrooms_bound(con):
+    # 11+ bedrooms is implausible only when the floor area can't hold them (under 100 sqft each);
+    # a big house with many bedrooms is real, and 10 or fewer isn't judged on size at all.
     out = flags(con, [
-        {"id": "b10", "bedrooms": 10}, {"id": "b11", "bedrooms": 11},
+        {"id": "b10_small", "bedrooms": 10, "square_footage": 500},
+        {"id": "b11_cramped", "bedrooms": 11, "square_footage": 1_099},
+        {"id": "b11_at_bound", "bedrooms": 11, "square_footage": 1_100},
+        {"id": "estate", "bedrooms": 24, "square_footage": 32_214},
+        {"id": "sqft_copied", "bedrooms": 482, "square_footage": 482},
+        {"id": "b11_no_sqft", "bedrooms": 11, "square_footage": None},
+        {"id": "b11_zero_sqft", "bedrooms": 11, "square_footage": 0},
         {"id": "studio", "bedrooms": 0, "property_type": "Condo"}, {"id": "null", "bedrooms": None},
     ], "flag_bedrooms_implausible")
-    assert out == {"b10": False, "b11": True, "studio": False, "null": None}
+    assert out == {"b10_small": False, "b11_cramped": True, "b11_at_bound": False, "estate": False,
+                   "sqft_copied": True, "b11_no_sqft": None, "b11_zero_sqft": None, "studio": False, "null": None}
 
 
 def test_year_built_bounds(con):

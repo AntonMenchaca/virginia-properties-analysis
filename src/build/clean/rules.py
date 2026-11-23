@@ -66,9 +66,10 @@ RULES: list[Rule] = [
     Rule("flag_sqft_implausible", "properties", "flag", "square footage no home can have",
          f"fixed plausibility bound: under {properties.SQFT_MIN} or over {properties.SQFT_MAX:,} sqft", (5, 7, 8),
          properties.add_plausibility_flags),
-    Rule("flag_bedrooms_implausible", "properties", "flag", "bedroom count too high to be a single home",
-         f"fixed plausibility bound: over {properties.BEDROOMS_MAX}; over-flags apartment buildings and large "
-         "houses (most 11+ records look real); decision deferred", (5, 7, 8), _noop,
+    Rule("flag_bedrooms_implausible", "properties", "flag", "more bedrooms than the home's floor area can hold",
+         f"fixed plausibility bound: over {properties.BEDROOMS_MAX} bedrooms and under "
+         f"{properties.MIN_SQFT_PER_BEDROOM} sqft per bedroom (70 sqft is the code minimum for a room, plus "
+         f"kitchen, baths and halls); 11+ bedrooms with no square footage can't be judged", (5, 7, 8), _noop,
          depends_on=("flag_sqft_implausible",)),
     Rule("flag_year_built_implausible", "properties", "flag", "build year that can't be right",
          f"fixed plausibility bound: before {properties.YEAR_BUILT_MIN} (first permanent English settlement) or "
