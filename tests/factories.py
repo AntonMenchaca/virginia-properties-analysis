@@ -14,3 +14,11 @@ def insert(con: duckdb.DuckDBPyConnection, table: str, rows: list[dict]) -> None
     con.register("rows", pa.Table.from_pylist(full, schema=schema))
     con.execute(f"INSERT INTO main.{table} SELECT * FROM rows")
     con.unregister("rows")
+
+
+def clean_table(con: duckdb.DuckDBPyConnection, table: str, schema: pa.Schema, rows: list[dict]) -> None:
+    """Create clean.<table> holding only the columns a test needs; columns a row leaves out become NULL."""
+    con.execute("CREATE SCHEMA IF NOT EXISTS clean")
+    con.register("rows", pa.Table.from_pylist([{n: r.get(n) for n in schema.names} for r in rows], schema=schema))
+    con.execute(f"CREATE TABLE clean.{table} AS SELECT * FROM rows")
+    con.unregister("rows")

@@ -11,7 +11,7 @@ from src.analysis.eda import (
 )
 from src.build.build_db import build_regions
 from src.build.clean.rules import EXCLUSION_FLAGS
-from tests.factories import insert
+from tests.factories import clean_table, insert
 
 # Only the clean columns the EDA reads; the clean build itself is tested elsewhere.
 CLEAN_SALES = pa.schema([
@@ -26,13 +26,6 @@ CLEAN_MARKET = pa.schema([
     ("zip_code", pa.string()), ("kind", pa.string()), ("month", pa.date32()), ("bedrooms", pa.int32()),
     ("average", pa.float64()), ("flag_thin_cell", pa.bool_()),
 ])
-
-
-def clean_table(con: duckdb.DuckDBPyConnection, table: str, schema: pa.Schema, rows: list[dict]) -> None:
-    con.execute("CREATE SCHEMA IF NOT EXISTS clean")
-    con.register("rows", pa.Table.from_pylist([{n: r.get(n) for n in schema.names} for r in rows], schema=schema))
-    con.execute(f"CREATE TABLE clean.{table} AS SELECT * FROM rows")
-    con.unregister("rows")
 
 
 def sale(id_: str, **cols) -> dict:
