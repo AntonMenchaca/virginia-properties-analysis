@@ -4,10 +4,14 @@ RentCast's bedrooms, year built and square footage are today's values. A sale ye
 been of a smaller or older house. Three levels:
 
 - contradicted: the home was built after the sale; or its own listing just before the sale shows a
-  different bedroom count; or its improvements value jumped after the sale by more than its county's
-  normal growth for the same pair of assessment years (an addition or a rebuild).
+  bedroom count two or more away from the record; or its improvements value jumped after the sale by
+  more than its county's normal growth for the same pair of assessment years (an addition or a rebuild).
 - confirmed: not contradicted, and either its listing matches (bedrooms and year built, where both
   sides have a value) or its improvements growth is inside the county's normal band.
+
+A listing one bedroom off the record is set aside (neither contradicts nor confirms): that gap is how
+listings and county records count rooms differently (a den, a basement room), not a change. Its
+share is flat across sale years 2020-2024, where a change after the sale would grow with time.
 - no_contrary_evidence: everything else.
 
 Contradicting evidence wins over confirming evidence. Square footage is never compared: listing and
@@ -35,19 +39,49 @@ GROUP_COLS = ["county_fips_final", "impr_before_year", "impr_after_year"]
 PAIR_COLS = ["impr_before_year", "impr_after_year"]
 SENSITIVITY_K = (1.5, 3.0)
 NO_FENCES = f"no fences: fewer than {MIN_GROUP_N} sales statewide for this year pair; not judged"
+# A listing one bedroom off the record is set aside, not a contradiction: the +1 and -1 shares don't
+# grow with time since the sale (a real change would), and +1 (the record has fewer, i.e. a bedroom
+# removed) is the common direction. See the listing_bedrooms_gap build note.
+BEDROOM_GAP_TOLERANCE = 1
+
+
+def _listing_join() -> str:
+    return f"""
+        FROM {CLEAN}.sales AS s
+        JOIN {CLEAN}.properties AS p ON p.id = s.property_id
+        JOIN main.listings_sale AS l
+          ON l.id = s.property_id
+         AND l.listed_date BETWEEN s.sale_date - INTERVAL {LISTING_WINDOW_DAYS} DAY AND s.sale_date
+    """
 
 
 def add_listing_evidence(con: duckdb.DuckDBPyConnection) -> None:
     """Does the property's own listing, listed within the window before the sale, agree with its record?"""
     for field in ("bedrooms", "year_built"):
-        add_column(con, "sales", f"listing_{field}_match", "BOOLEAN", f"""
-            SELECT s.property_id, s.sale_date, l.{field} = p.{field} AS value
-            FROM {CLEAN}.sales AS s
-            JOIN {CLEAN}.properties AS p ON p.id = s.property_id
-            JOIN main.listings_sale AS l
-              ON l.id = s.property_id
-             AND l.listed_date BETWEEN s.sale_date - INTERVAL {LISTING_WINDOW_DAYS} DAY AND s.sale_date
-        """, SALE_KEYS)
+        add_column(con, "sales", f"listing_{field}_match", "BOOLEAN",
+                   f"SELECT s.property_id, s.sale_date, l.{field} = p.{field} AS value {_listing_join()}", SALE_KEYS)
+    add_column(con, "sales", "listing_bedrooms_gap", "INTEGER",
+               f"SELECT s.property_id, s.sale_date, l.bedrooms - p.bedrooms AS value {_listing_join()}", SALE_KEYS)
+    record_bedroom_gaps(con)
+
+
+def record_bedroom_gaps(con: duckdb.DuckDBPyConnection) -> None:
+    """The evidence behind BEDROOM_GAP_TOLERANCE: gaps by size, and the +/-1 share by sale year."""
+    pop = f"""
+        FROM {CLEAN}.sales
+        WHERE listing_bedrooms_gap IS NOT NULL AND period = '2020_2024'
+          AND NOT flag_out_of_scope_type AND NOT flag_duplicate_sale
+    """
+    by_gap = con.execute(f"SELECT listing_bedrooms_gap, count(*) {pop} AND listing_bedrooms_gap <> 0 GROUP BY 1 ORDER BY 1").fetchall()
+    by_year = con.execute(f"""
+        SELECT year(sale_date), count(*), count(*) FILTER (WHERE listing_bedrooms_gap = 1),
+               count(*) FILTER (WHERE listing_bedrooms_gap = -1)
+        {pop} GROUP BY 1 ORDER BY 1
+    """).fetchall()
+    record_note(con, "listing_bedrooms_gap", json.dumps({
+        "by_gap": {str(g): n for g, n in by_gap},
+        "by_sale_year": {str(y): {"sales": n, "gap_plus_1": p, "gap_minus_1": m} for y, n, p, m in by_year},
+    }))
 
 
 def add_improvements_growth(con: duckdb.DuckDBPyConnection) -> None:
@@ -114,13 +148,16 @@ def add_attr_trust(con: duckdb.DuckDBPyConnection) -> None:
     add_column(con, "sales", "attr_trust", "VARCHAR", f"""
         SELECT s.property_id, s.sale_date,
                CASE WHEN coalesce(p.year_built > year(s.sale_date), FALSE)
-                         OR coalesce(NOT s.listing_bedrooms_match, FALSE)
+                         OR coalesce(NOT s.bedrooms_agree, FALSE)
                          OR coalesce(s.{GROWTH_RULE}, FALSE) THEN 'contradicted'
-                    WHEN (coalesce(s.listing_bedrooms_match, TRUE) AND coalesce(s.listing_year_built_match, TRUE)
-                          AND (s.listing_bedrooms_match IS NOT NULL OR s.listing_year_built_match IS NOT NULL))
+                    WHEN (coalesce(s.bedrooms_agree, TRUE) AND coalesce(s.listing_year_built_match, TRUE)
+                          AND (s.bedrooms_agree IS NOT NULL OR s.listing_year_built_match IS NOT NULL))
                          OR coalesce(j.inside, FALSE) THEN 'confirmed'
                     ELSE 'no_contrary_evidence' END AS value
-        FROM {CLEAN}.sales AS s
+        FROM (SELECT *, CASE WHEN listing_bedrooms_gap = 0 THEN TRUE
+                             WHEN abs(listing_bedrooms_gap) > {BEDROOM_GAP_TOLERANCE} THEN FALSE
+                        END AS bedrooms_agree  -- NULL: no listing, or a gap within the tolerance (set aside)
+              FROM {CLEAN}.sales) AS s
         JOIN {CLEAN}.properties AS p ON p.id = s.property_id
         LEFT JOIN ({judged}) AS j USING (property_id, sale_date)
     """, SALE_KEYS)

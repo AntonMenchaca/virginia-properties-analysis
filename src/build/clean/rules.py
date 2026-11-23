@@ -114,7 +114,8 @@ RULES: list[Rule] = [
          depends_on=("flag_multi_parcel", "flag_sqft_implausible")),
     Rule("attr_trust", "sales", "level", "whether today's attributes describe the home as it was when it sold",
          "data-derived growth fence: 3xIQR upper fence on ln(improvements growth) per county x assessment-year pair; "
-         "fixed: built after the sale, or the sale's own listing shows different bedrooms", (6, 7, 8), _attr_trust,
+         "fixed: built after the sale, or the sale's own listing is 2+ bedrooms off the record (1 off is set "
+         "aside as a counting difference; see the listing_bedrooms_gap note)", (6, 7, 8), _attr_trust,
          depends_on=("flag_assessment_ratio", "flag_duplicate_sale")),
     # Listings
     Rule("period", "listings_sale", "level", "study window on the listing date",

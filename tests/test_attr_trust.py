@@ -92,7 +92,40 @@ def test_bedroom_mismatch_contradicted(con):
     s.add("added-rooms", bedrooms=5, listing={"bedrooms": 3})
     s.build(con)
     assert column(con, "added-rooms", "listing_bedrooms_match") is False
+    assert column(con, "added-rooms", "listing_bedrooms_gap") == -2
     assert trust(con, "added-rooms") == "contradicted"
+
+
+def test_one_bedroom_gap_set_aside(con):
+    # One bedroom apart either way is how listings and county records count rooms differently, not a
+    # change: no contradiction, and the matching year built still confirms.
+    s = Scenario()
+    s.add("den-counted", bedrooms=3, listing={"bedrooms": 4})
+    s.add("one-fewer", bedrooms=4, listing={"bedrooms": 3})
+    s.build(con)
+    assert column(con, "den-counted", "listing_bedrooms_gap") == 1
+    assert column(con, "one-fewer", "listing_bedrooms_gap") == -1
+    assert trust(con, "den-counted") == "confirmed"
+    assert trust(con, "one-fewer") == "confirmed"
+
+
+def test_one_bedroom_gap_alone_confirms_nothing(con):
+    # The bedroom comparison is set aside and there's no year built to compare: no evidence either way.
+    s = Scenario()
+    s.add("gap-only", bedrooms=3, listing={"bedrooms": 4, "year_built": None})
+    s.build(con)
+    assert trust(con, "gap-only") == "no_contrary_evidence"
+
+
+def test_bedroom_gap_note_recorded(con):
+    s = Scenario()
+    s.add("den-counted", bedrooms=3, listing={"bedrooms": 4})
+    s.add("added-rooms", bedrooms=5, listing={"bedrooms": 3})
+    s.build(con)
+    note = con.execute("SELECT value FROM clean.build_notes WHERE topic = 'listing_bedrooms_gap'").fetchall()
+    gaps = json.loads(note[0][0])
+    assert gaps["by_gap"] == {"-2": 1, "1": 1}
+    assert gaps["by_sale_year"]["2022"] == {"sales": 2, "gap_plus_1": 1, "gap_minus_1": 0}
 
 
 def test_listing_match_confirmed(con):
