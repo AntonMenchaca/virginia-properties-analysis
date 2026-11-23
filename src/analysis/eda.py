@@ -115,3 +115,50 @@ def skew_table(df: pd.DataFrame, by: str) -> pd.DataFrame:
     rows = {name: row(g) for name, g in df.groupby(by)}
     rows["All"] = row(df)
     return pd.DataFrame.from_dict(rows, orient="index")
+
+
+def _vars(table: str, first: int, last: int) -> list[str]:
+    return [f"{table}_{i:03d}" for i in range(first, last + 1)]
+
+
+# feature -> (numerator variables, summed; denominator variables, summed, or None for a single estimate).
+# A "-" prefix subtracts a variable.
+ACS_FEATURES: dict[str, tuple[list[str], list[str] | None]] = {
+    "median_home_value": (["B25077_001"], None),
+    "median_household_income": (["B19013_001"], None),
+    "median_gross_rent": (["B25064_001"], None),
+    "median_age": (["B01002_001"], None),
+    "median_year_built": (["B25035_001"], None),
+    "population": (["B01003_001"], None),
+    "owner_share": (["B25003_002"], ["B25003_001"]),
+    "bachelors_plus_share": (_vars("B15003", 22, 25), ["B15003_001"]),
+    "unemployment_rate": (["B23025_005"], ["B23025_003"]),
+    "long_commute_share": (["B08303_012", "B08303_013"], ["B08303_001"]),  # 60+ minutes
+    "detached_share": (["B25024_002"], ["B25024_001"]),
+    # Households paying 30%+ of income in rent, over those it could be computed for.
+    "rent_burden_30plus_share": (_vars("B25070", 7, 10), ["B25070_001", "-B25070_011"]),
+}
+MASKED_RELIABILITY = ("low", "missing")
+
+
+def acs_features(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str, mask_low: bool = True) -> pd.DataFrame:
+    """One row per geography, one column per ACS_FEATURES entry. A feature is NaN when any input is missing
+    or its denominator is 0; with mask_low, also when any input's reliability is low or missing."""
+    needed = sorted({v.lstrip("-") for num, den in ACS_FEATURES.values() for v in num + (den or [])})
+    long = con.execute("""
+        SELECT geoid, variable, estimate, reliability FROM clean.acs
+        WHERE vintage = ? AND geo_level = ? AND variable IN (SELECT unnest(?))
+    """, [vintage, geo_level, needed]).df()
+    if mask_low:
+        long.loc[long.reliability.isin(MASKED_RELIABILITY), "estimate"] = np.nan
+    wide = long.pivot(index="geoid", columns="variable", values="estimate").reindex(columns=needed)
+
+    def total(terms: list[str]) -> pd.Series:
+        # skipna=False: one missing input makes the whole sum missing, rather than silently smaller.
+        parts = [-wide[t[1:]] if t.startswith("-") else wide[t] for t in terms]
+        return pd.concat(parts, axis=1).sum(axis=1, skipna=False)
+
+    out = pd.DataFrame(index=wide.index)
+    for name, (num, den) in ACS_FEATURES.items():
+        out[name] = total(num) if den is None else total(num) / total(den).replace(0, np.nan)
+    return out

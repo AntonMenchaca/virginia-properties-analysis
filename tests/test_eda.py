@@ -7,7 +7,7 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.eda import (
-    bandwidths, count_modes, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
+    ACS_FEATURES, acs_features, bandwidths, count_modes, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
 )
 from src.build.build_db import build_regions
 from src.build.clean.rules import EXCLUSION_FLAGS
@@ -164,3 +164,59 @@ def test_skew_table_log_removes_lognormal_skew():
     row = t.loc["a"]
     assert row.n == 5000 and row.skew_price > 1 and abs(row.skew_log_price) < 0.1
     assert row.skew_ppsf > 1 and abs(row.skew_log_ppsf) < 0.1
+
+
+CLEAN_ACS = pa.schema([
+    ("vintage", pa.int32()), ("geo_level", pa.string()), ("geoid", pa.string()), ("variable", pa.string()),
+    ("estimate", pa.float64()), ("reliability", pa.string()),
+])
+
+
+def acs(geoid: str, variable: str, estimate: float, reliability: str = "high", vintage: int = 2024) -> dict:
+    return {"vintage": vintage, "geo_level": "zcta", "geoid": geoid, "variable": variable, "estimate": estimate,
+            "reliability": reliability}
+
+
+@pytest.fixture
+def acs_con():
+    c = duckdb.connect()
+    clean_table(c, "acs", CLEAN_ACS, [
+        acs("22201", "B25003_001", 100), acs("22201", "B25003_002", 40),
+        acs("22201", "B25077_001", 700_000), acs("22201", "B25077_001", 500_000, vintage=2019),
+        acs("22201", "B25070_001", 100), acs("22201", "B25070_011", 20),
+        *[acs("22201", f"B25070_{i:03d}", 10) for i in range(7, 11)],
+        acs("24999", "B25003_001", 0, "undefined"), acs("24999", "B25003_002", 0, "undefined"),
+        # inconsistent on purpose: a count over a zero total must give NaN, not inf
+        acs("24998", "B25003_001", 0, "undefined"), acs("24998", "B25003_002", 5),
+        acs("23001", "B25077_001", 150_000, "low"),
+    ])
+    yield c
+    c.close()
+
+
+def test_acs_share_and_single_estimate(acs_con):
+    f = acs_features(acs_con, 2024, "zcta")
+    assert list(f.columns) == list(ACS_FEATURES)
+    assert f.loc["22201", "owner_share"] == pytest.approx(0.4)
+    assert f.loc["22201", "median_home_value"] == 700_000  # the 2019 vintage isn't mixed in
+    assert acs_features(acs_con, 2019, "zcta").loc["22201", "median_home_value"] == 500_000
+
+
+def test_acs_zero_denominator_is_nan(acs_con):  # Review Focus 4
+    f = acs_features(acs_con, 2024, "zcta")
+    assert np.isnan(f.loc["24999", "owner_share"]) and np.isnan(f.loc["24998", "owner_share"])
+
+
+def test_acs_missing_input_is_nan(acs_con):
+    # 22201 has no income estimate at all
+    assert np.isnan(acs_features(acs_con, 2024, "zcta").loc["22201", "median_household_income"])
+
+
+def test_acs_mask_low_reliability(acs_con):
+    assert np.isnan(acs_features(acs_con, 2024, "zcta").loc["23001", "median_home_value"])
+    assert acs_features(acs_con, 2024, "zcta", mask_low=False).loc["23001", "median_home_value"] == 150_000
+
+
+def test_rent_burden_denominator_excludes_not_computed(acs_con):
+    # 100 renter households, 20 not computed, 40 at 30%+  ->  40 / 80
+    assert acs_features(acs_con, 2024, "zcta").loc["22201", "rent_burden_30plus_share"] == pytest.approx(0.5)
