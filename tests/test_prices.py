@@ -295,3 +295,28 @@ def test_missing_lot_size_is_kept_with_an_indicator():
     fit = fit_hedonic(df, "full")
     assert fit.n == len(df) and fit.growth()[0] == pytest.approx(1.05 ** 4 - 1, abs=0.01)
     assert "lot_missing" in _design(df, "features").columns
+
+
+def test_pairs_later_years_can_extend_past_the_window(pairs_con):
+    # the "late" home resold in 2025: out by default, in when later sales may run to 2026
+    assert "late" not in set(repeat_sale_pairs(pairs_con).property_id)
+    assert "late" in set(repeat_sale_pairs(pairs_con, later_years=(2020, 2026)).property_id)
+
+
+def test_hedonic_reports_control_coefficients():
+    fit = fit_hedonic(synthetic_sales(n=6000, seed=40, noise=0.05), "full")
+    assert fit.coef["log_sqft"] == pytest.approx(0.8, abs=0.02)   # the size elasticity built into the data
+    assert not any(name.startswith("y20") for name in fit.coef.index)
+
+
+def test_hedonic_raises_when_too_few_sales_for_its_terms():
+    # 8 sales can't support 4 year terms + ~17 controls + zip effects: an exact fit, with an SE of 0, is not an estimate
+    df = synthetic_sales(n=10, seed=50).assign(year=[2020, 2021, 2022, 2023, 2024] * 2)  # every year present
+    with pytest.raises(ValueError, match="too few sales"):
+        fit_hedonic(df, "full")
+
+
+def test_region_below_minimum_is_still_reported_and_labeled(county_sales):
+    # with a minimum above even the region's size, the region is the last resort: reported, but flagged
+    out = county_growth(county_sales, REGIONS, min_n=10_000, fit=fit_hedonic).set_index("county_fips")
+    assert (out.source == "region, below minimum").all() and out.growth.notna().all()

@@ -6,7 +6,8 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.rents import (
-    add_segments, cluster, county_rent_growth, fill_matrix, rent_change_matrix, rent_series, rent_svd,
+    RENT_MIN_MONTHS, add_segments, cluster, deseasonalize, parallel_analysis, seasonal_factors, signal_components,
+    variance_shares, county_rent_growth, fill_matrix, rent_change_matrix, rent_series, rent_svd,
     zip_rent_growth,
 )
 from tests.factories import clean_table, insert
@@ -163,3 +164,66 @@ def test_cluster_picks_three_separated_blobs():
     blobs = np.vstack([rng.normal(c, 0.1, (30, 2)) for c in ((0, 0), (3, 0), (0, 3))])
     labels, sil = cluster(blobs, ks=[2, 3, 4, 5])
     assert max(sil, key=sil.get) == 3 and len(set(labels[3])) == 3
+
+
+# Seasonal adjustment ----------------------------------------------------------------------------
+
+SEASON = {1: 0.0, 2: 0.004, 3: 0.003, 4: 0.010, 5: 0.016, 6: 0.012, 7: 0.006, 8: 0.004, 9: -0.001, 10: -0.002,
+          11: -0.001, 12: -0.002}  # extra monthly change by calendar month, roughly the pattern in the data
+
+
+def seasonal_zips(n_zips: int = 30, trend: float = 0.004, seed: int = 0) -> pd.DataFrame:
+    """Zips whose log rent rises `trend` a month plus the SEASON pattern, Apr 2020 (t=0) to Dec 2024 (t=56)."""
+    rng = np.random.default_rng(seed)
+    step = np.array([SEASON[(3 + t) % 12 + 1] - np.mean(list(SEASON.values())) for t in range(57)])
+    level = np.cumsum(np.r_[0, step[1:]]) + trend * np.arange(57)
+    frames = [series(zip_code=f"z{i}", n=57, rate=0.0, start=1500 + 50 * i).assign(
+        log_rent=lambda d, lv=level: d.log_rent + lv + rng.normal(0, 0.0005, 57)) for i in range(n_zips)]
+    return pd.concat(frames, ignore_index=True)
+
+
+def test_seasonal_factors_recover_the_pattern():
+    f = seasonal_factors(seasonal_zips())
+    steps = f.diff().reindex(range(1, 13))
+    steps[1] = f[1] - f[12]
+    truth = pd.Series(SEASON) - np.mean(list(SEASON.values()))
+    assert list(f.index) == list(range(1, 13)) and abs(f.mean()) < 1e-12
+    assert np.corrcoef(steps.to_numpy(), truth.to_numpy())[0, 1] > 0.99
+
+
+def test_deseasonalized_short_spring_segment_gives_the_trend():
+    z = seasonal_zips(trend=0.004)
+    spring = z[(z.zip_code == "z0") & z.t.between(0, 5)]              # Apr-Sep 2020: the rising season
+    raw = zip_rent_growth(spring, min_months=6).iloc[0].rate
+    adjusted = zip_rent_growth(deseasonalize(spring, seasonal_factors(z)), min_months=6).iloc[0].rate
+    assert raw > 0.004 + 0.003                                       # the season inflates the raw slope
+    assert adjusted == pytest.approx(0.004, abs=0.0005)
+
+
+def test_deseasonalize_leaves_a_pure_trend_alone():
+    z = series(n=57, rate=0.01)
+    flat = pd.Series(0.0, index=range(1, 13))
+    assert deseasonalize(z, flat).log_rent.tolist() == pytest.approx(z.log_rent.tolist())
+
+
+def test_default_minimum_is_six_months():
+    assert RENT_MIN_MONTHS == 6
+    assert np.isnan(zip_rent_growth(series(n=5)).iloc[0].rate)
+
+
+# Parallel analysis -----------------------------------------------------------------------------
+
+def test_variance_shares_sum_to_one():
+    x = np.random.default_rng(0).normal(size=(50, 10))
+    assert variance_shares(x).sum() == pytest.approx(1.0)
+
+
+def test_pure_noise_has_no_signal_components():
+    x = np.random.default_rng(1).normal(size=(80, 20))
+    assert signal_components(x, parallel_analysis(x, n_perm=100)) == 0
+
+
+def test_one_shared_trend_is_one_signal_component():
+    rng = np.random.default_rng(2)
+    x = np.outer(rng.normal(0, 1, 80), rng.normal(0, 1, 20)) + rng.normal(0, 1, (80, 20))
+    assert signal_components(x, parallel_analysis(x, n_perm=100)) == 1

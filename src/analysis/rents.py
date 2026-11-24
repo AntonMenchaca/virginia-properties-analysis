@@ -12,6 +12,8 @@ import pandas as pd
 
 RENT_START, RENT_END = "2020-04-01", "2024-12-01"
 GROWTH_MONTHS = 48  # report 2020->2024 growth over four years, the same span as the price growth
+# A segment needs 6+ months for a stable trend once the season is removed (the notebook compares 3, 6 and 12).
+RENT_MIN_MONTHS = 6
 
 
 def rent_series(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
@@ -51,7 +53,29 @@ def _endpoints_rate(seg: pd.DataFrame) -> float:
     return float((pooled(last) - pooled(first)) / (last.t.mean() - first.t.mean()))
 
 
-def zip_rent_growth(series: pd.DataFrame, method: str = "trend", min_months: int = 3) -> pd.DataFrame:
+def _calendar_month(t: pd.Series) -> pd.Series:
+    return (3 + t) % 12 + 1  # t = 0 is April 2020
+
+
+def seasonal_factors(series: pd.DataFrame) -> pd.Series:
+    """The statewide seasonal pattern of log rent, by calendar month (1-12), with mean 0.
+
+    Rents rise in spring and dip in late fall, so a slope fitted on a few months picks up the season, not the
+    trend. Estimated from the data: the average monthly change by calendar month across zips (breaks and thin
+    months excluded), minus the overall average change, accumulated into a level."""
+    changes = rent_change_matrix(series).mean(axis=0)
+    by_month = changes.groupby(_calendar_month(pd.Series(changes.index, index=changes.index))).mean()
+    steps = (by_month - by_month.mean()).reindex(range(1, 13), fill_value=0.0)
+    level = steps.cumsum()
+    return level - level.mean()
+
+
+def deseasonalize(series: pd.DataFrame, factors: pd.Series) -> pd.DataFrame:
+    """Log rent with the seasonal level (from seasonal_factors) removed."""
+    return series.assign(log_rent=series.log_rent - _calendar_month(series.t).map(factors).to_numpy())
+
+
+def zip_rent_growth(series: pd.DataFrame, method: str = "trend", min_months: int = RENT_MIN_MONTHS) -> pd.DataFrame:
     """Monthly log rent growth per zip, from the segments between breaks.
 
     method "trend": each segment with at least `min_months` months gets a listing-weighted trend slope.
@@ -159,3 +183,25 @@ def cluster(scores: np.ndarray, ks: list[int], seed: int = 0) -> tuple[dict[int,
         _, lab = kmeans2(scores, k, minit="++", rng=np.random.default_rng(seed))
         labels[k], sil[k] = lab, _silhouette(scores, lab)
     return labels, sil
+
+
+# Parallel analysis: which components are more than noise. Used for both the rent and the price SVD.
+
+def variance_shares(x: np.ndarray) -> np.ndarray:
+    """Share of variance per component of the column-centered matrix."""
+    s = np.linalg.svd(x - x.mean(axis=0), compute_uv=False)
+    return s ** 2 / np.sum(s ** 2)
+
+
+def parallel_analysis(x: np.ndarray, n_perm: int = 200, q: float = 95, seed: int = 0) -> np.ndarray:
+    """The q-th percentile of each component's variance share when every column is shuffled across rows on its
+    own: that keeps each period's spread but destroys anything rows share across periods (Horn 1965)."""
+    rng = np.random.default_rng(seed)
+    null = [variance_shares(np.column_stack([rng.permutation(col) for col in x.T])) for _ in range(n_perm)]
+    return np.percentile(null, q, axis=0)
+
+
+def signal_components(x: np.ndarray, null: np.ndarray) -> int:
+    """How many leading components explain more than the shuffled data does."""
+    above = variance_shares(x) > null
+    return int(np.argmin(above)) if not above.all() else len(above)

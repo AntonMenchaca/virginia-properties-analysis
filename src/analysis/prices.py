@@ -15,8 +15,10 @@ BASE_YEAR = 2020  # the index is 1 (log 0) in 2020
 WINDOW = (2020, 2024)  # later sales must fall in the study window
 
 
-def repeat_sale_pairs(con: duckdb.DuckDBPyConnection, min_gap_days: int = 183) -> pd.DataFrame:
-    """Consecutive pairs of a property's market sales, whose later sale is in 2020-2024, isn't contradicted
+def repeat_sale_pairs(con: duckdb.DuckDBPyConnection, min_gap_days: int = 183,
+                      later_years: tuple[int, int] = WINDOW) -> pd.DataFrame:
+    """Consecutive pairs of a property's market sales, whose later sale is in `later_years` (2020-2024 by
+    default; wider only for sensitivity checks), isn't contradicted
     (`attr_trust`: a remodel between the sales would look like growth), and comes at least `min_gap_days`
     after the earlier one. Non-market sales are filtered out before pairing, so a market sale pairs with the
     previous market sale. Homes with implausible square footage are left out. County, PDC, region and zip
@@ -40,7 +42,7 @@ def repeat_sale_pairs(con: duckdb.DuckDBPyConnection, min_gap_days: int = 183) -
           AND coalesce(o.attr_trust, '') <> 'contradicted'
           AND datediff('day', o.d1, o.sale_date) >= ?
         ORDER BY o.property_id, o.sale_date
-    """, [*WINDOW, min_gap_days]).df()
+    """, [*later_years, min_gap_days]).df()
 
 
 @dataclass
@@ -140,6 +142,7 @@ BATH_BINS, BATH_LABELS = [-1, 1, 2, 3, np.inf], ["<=1", "1.5-2", "2.5-3", "3.5+"
 
 
 def hedonic_sample(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
+     
     """2020-2024 market sales whose attributes aren't contradicted and that have square footage, beds, baths and
     year built. Lot size may be missing (it is for 59% of condos): requiring it would drop most condos, so
     the model uses a missing-lot indicator instead."""
@@ -188,6 +191,7 @@ class HedonicFit:
     n: int
     r2: float
     controls: str
+    coef: pd.Series           # the control coefficients (everything but the year terms)
 
     def growth(self, y0: int = BASE_YEAR, y1: int = WINDOW[1]) -> tuple[float, float]:
         return RepeatSalesFit.growth(self, y0, y1)  # same delta-method formula
@@ -214,18 +218,22 @@ def fit_hedonic(df: pd.DataFrame, controls: str = "full") -> HedonicFit:
     X = X.loc[:, X.abs().sum() > 1e-12]  # a level absent from this group leaves an all-zero column
     Xa, ya = X.to_numpy(dtype=float), y.to_numpy(dtype=float)
     n, k = Xa.shape
+    if n - k - n_absorbed < 1:
+        # more terms than sales: the fit is exact and its standard error meaningless
+        raise ValueError(f"too few sales ({n}) for {k + n_absorbed} terms")
     beta, *_ = np.linalg.lstsq(Xa, ya, rcond=None)
     resid = ya - Xa @ beta
     bread = np.linalg.pinv(Xa.T @ Xa)
     meat = (Xa * resid[:, None] ** 2).T @ Xa
-    cov_all = bread @ meat @ bread * n / max(n - k - n_absorbed, 1)  # HC1
+    cov_all = bread @ meat @ bread * n / (n - k - n_absorbed)  # HC1
     yi = [list(X.columns).index(f"y{yr}") for yr in free]
     full_cov = np.zeros((len(years), len(years)))
     pos = [years.index(yr) for yr in free]
     full_cov[np.ix_(pos, pos)] = cov_all[np.ix_(yi, yi)]
     log_index = pd.Series({yr: (0.0 if yr == BASE_YEAR else beta[list(X.columns).index(f"y{yr}")]) for yr in years})
     r2 = 1 - np.sum(resid ** 2) / np.sum((ya - ya.mean()) ** 2)
-    return HedonicFit(years, log_index, full_cov, int(n), float(r2), controls)
+    coef = pd.Series(beta, index=X.columns).drop(index=[f"y{yr}" for yr in free])
+    return HedonicFit(years, log_index, full_cov, int(n), float(r2), controls, coef)
 
 
 # County growth with the county -> PDC -> region fallback ----------------------------------------
@@ -238,28 +246,31 @@ def _interval(g: float, se: float) -> tuple[float, float]:
 
 def county_growth(data: pd.DataFrame, regions: pd.DataFrame, min_n: int, fit) -> pd.DataFrame:
     """2020->2024 growth for every county in `regions`: the county's own fit if it has at least `min_n` rows and
-    is identified, else its PDC's, else its region's. `fit(rows)` returns an object with .growth() or raises
-    ValueError; it works with fit_hedonic and repeat-sales pairs alike."""
-    cache: dict[tuple[str, str], tuple[float, float, int] | None] = {}
+    is identified, else its PDC's, else its region's. The region is the last resort: if it too is below
+    `min_n`, its figure is still reported, as "region, below minimum". `fit(rows)` returns an object with
+    .growth() or raises ValueError; it works with fit_hedonic and repeat-sales pairs alike."""
+    cache: dict[tuple[str, str, bool], tuple[float, float, int] | None] = {}
 
-    def attempt(level: str, key: str) -> tuple[float, float, int] | None:
-        if (level, key) not in cache:
+    def attempt(level: str, key: str, any_size: bool = False) -> tuple[float, float, int] | None:
+        if (level, key, any_size) not in cache:
             rows = data[data[level] == key]
             result = None
-            if len(rows) >= min_n:
+            if any_size or len(rows) >= min_n:
                 try:
                     g, se = fit(rows).growth()
                     result = (g, se, len(rows))
                 except ValueError:
                     pass
-            cache[(level, key)] = result
-        return cache[(level, key)]
+            cache[(level, key, any_size)] = result
+        return cache[(level, key, any_size)]
 
     out = []
     for r in regions.itertuples():
-        for source, level, key in (("county", "county_fips", r.county_fips), ("PDC", "pdc_name", r.pdc_name),
-                                   ("region", "region", r.region)):
-            got = attempt(level, key)
+        for source, level, key, any_size in (("county", "county_fips", r.county_fips, False),
+                                             ("PDC", "pdc_name", r.pdc_name, False),
+                                             ("region", "region", r.region, False),
+                                             ("region, below minimum", "region", r.region, True)):
+            got = attempt(level, key, any_size)
             if got:
                 break
         g, se, n_used = got if got else (np.nan, np.nan, 0)
