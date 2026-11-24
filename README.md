@@ -188,6 +188,35 @@ The notebook ends with the data gaps the later phases have to handle: sales no p
 thin zips, rent data that covers mostly metro zips and has RentCast source changes, and collinear
 ACS features.
 
+### 8. Price and rent growth
+
+`notebooks/06_price_growth.ipynb` measures how much home prices and rents rose from 2020 to 2024 in
+each county, in a way that isn't fooled by which homes happened to sell. Like the EDA notebook, it
+reads the `clean` schema read-only, needs the county boundaries from `src.build.download_counties`,
+writes its figures to `figures/06_growth/` (gitignored), and has its outputs cleared before
+committing. The estimation code is in `src/analysis/prices.py` and `src/analysis/rents.py`, which the
+tests cover.
+
+How growth is measured:
+- **Prices: a hedonic index** (`prices.fit_hedonic`). Each sale's log price is regressed on its sale
+  year plus its square footage, lot size, bedrooms, bathrooms, age, property type and zip. The year
+  terms are price growth with those held fixed. A repeat-sales index (`prices.fit_repeat_sales`) is
+  kept only as a check: RentCast records a home's earlier sales mostly when it resold recently, so the
+  homes with two recorded sales aren't a fair sample.
+- **Two populations:** single-family homes, and the full mix of types. They differ where condos are
+  common.
+- **Thin counties:** a county reports its own figure only with enough sales for its estimate to be
+  mostly signal (reliability 0.8, about 4,200 single-family sales in 2020–2024). Otherwise it reports
+  its Planning District Commission's figure, then its region's (`prices.county_growth`), and every
+  figure says which.
+- **Rents:** RentCast's monthly zip averages, with the statewide seasonal pattern removed. Growth is a
+  listing-weighted trend inside each stretch between RentCast source changes (`flag_rent_break`), of 6+
+  months each. A county's rent growth is the median of its zips, and covers metro counties only.
+
+The notebook also compares the median-based answers with the hedonic index, shows each region's
+year-by-year path, tests whether places moved apart over time with an SVD checked against shuffled data
+(they didn't, beyond noise), and ends with a summary of what Phase 6 settled.
+
 ## Layout
 
 ```
