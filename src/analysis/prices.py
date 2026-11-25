@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import duckdb
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 
 BASE_YEAR = 2020  # the index is 1 (log 0) in 2020
 WINDOW = (2020, 2024)  # later sales must fall in the study window
@@ -270,7 +271,7 @@ def flag_price_outliers(df: pd.DataFrame, k: float = OUTLIER_K) -> pd.Series:
     return (centred.abs() > k * spread).rename("price_outlier")
 
 
-# County growth with the county -> PDC -> region fallback ----------------------------------------
+# County growth: each county's estimate pulled toward its PDC ------------------------------------
 
 def _interval(g: float, se: float) -> tuple[float, float]:
     """95% interval built in log space, so it's asymmetric in percent."""
@@ -278,41 +279,67 @@ def _interval(g: float, se: float) -> tuple[float, float]:
     return (1 + g) * np.exp(-1.96 * se_log) - 1, (1 + g) * np.exp(1.96 * se_log) - 1
 
 
-def county_growth(data: pd.DataFrame, regions: pd.DataFrame, min_n: int, fit) -> pd.DataFrame:
-    """2020->2024 growth for every county in `regions`: the county's own fit if it has at least `min_n` rows and
-    is identified, else its PDC's, else its region's. The region is the last resort: if it too is below
-    `min_n`, its figure is still reported, as "region, below minimum". `fit(rows)` returns an object with
-    .growth() or raises ValueError; it works with fit_hedonic and repeat-sales pairs alike."""
-    cache: dict[tuple[str, str, bool], tuple[float, float, int] | None] = {}
+def between_county_sd(est, se, groups) -> float:
+    """How much places truly differ within a group, beyond the noise in their estimates (Paule-Mandel): the
+    spread tau at which each estimate's squared gap from its group's precision-weighted centre, divided by its
+    variance (se^2 + tau^2), adds up to the degrees of freedom. 0 when noise alone explains the scatter."""
+    b, s2, g = pd.Series(np.asarray(est, float)), pd.Series(np.asarray(se, float)) ** 2, pd.Series(np.asarray(groups))
+    dof = len(b) - g.nunique()
 
-    def attempt(level: str, key: str, any_size: bool = False) -> tuple[float, float, int] | None:
-        if (level, key, any_size) not in cache:
-            rows = data[data[level] == key]
-            result = None
-            if any_size or len(rows) >= min_n:
-                try:
-                    g, se = fit(rows).growth()
-                    result = (g, se, len(rows))
-                except ValueError:
-                    pass
-            cache[(level, key, any_size)] = result
-        return cache[(level, key, any_size)]
+    def excess(t2: float) -> float:
+        w = 1 / (s2 + t2)
+        centre = (w * b).groupby(g).sum() / w.groupby(g).sum()
+        return float((w * (b - g.map(centre)) ** 2).sum()) - dof
 
-    out = []
+    if dof <= 0 or excess(0.0) <= 0:
+        return 0.0
+    hi = float(b.var())
+    while excess(hi) > 0:
+        hi *= 2
+    return float(np.sqrt(brentq(excess, 0.0, hi)))
+
+
+def shrunk_growth(data: pd.DataFrame, regions: pd.DataFrame, fit, tau: float | None = None) -> pd.DataFrame:
+    """2020->2024 growth for every county in `regions`: its own estimate pulled toward its PDC's centre, by more
+    the noisier it is. `fit(rows)` returns an object with .growth() or raises ValueError.
+
+    Working in log growth: counties in a PDC are taken to differ from the PDC's centre by a spread `tau`
+    (estimated across all PDCs with between_county_sd unless given). The centre is the precision-weighted mean
+    of the PDC's county estimates. A county's figure is centre + weight x (own - centre), with
+    weight = tau^2 / (tau^2 + se^2); its interval adds the uncertainty of the centre. A county with no estimate
+    gets the centre, with an interval as wide as the spread allows. A PDC with no estimates at all uses its
+    region's centre (`centre_from` says which)."""
+    rows = []
     for r in regions.itertuples():
-        for source, level, key, any_size in (("county", "county_fips", r.county_fips, False),
-                                             ("PDC", "pdc_name", r.pdc_name, False),
-                                             ("region", "region", r.region, False),
-                                             ("region, below minimum", "region", r.region, True)):
-            got = attempt(level, key, any_size)
-            if got:
-                break
-        g, se, n_used = got if got else (np.nan, np.nan, 0)
-        lo, hi = _interval(g, se) if got else (np.nan, np.nan)
-        out.append({"county_fips": r.county_fips, "county_name": r.county_name, "pdc_name": r.pdc_name,
-                    "region": r.region, "n": int((data.county_fips == r.county_fips).sum()), "n_used": n_used,
-                    "growth": g, "se": se, "ci_lo": lo, "ci_hi": hi, "source": source if got else None})
-    return pd.DataFrame(out)
+        d = data[data.county_fips == r.county_fips]
+        g = se = np.nan
+        if len(d):
+            try:
+                g, se = fit(d).growth()
+            except ValueError:
+                pass
+        rows.append({"county_fips": r.county_fips, "county_name": r.county_name, "pdc_name": r.pdc_name,
+                     "region": r.region, "n": len(d), "own": g, "own_se": se})
+    t = pd.DataFrame(rows)
+    b, s2, has = np.log1p(t.own), (t.own_se / (1 + t.own)) ** 2, t.own.notna()
+    if tau is None:
+        tau = between_county_sd(b[has], np.sqrt(s2[has]), t.pdc_name[has])
+    precision = 1 / (s2 + tau ** 2)
+
+    def centre(level: str) -> tuple[pd.Series, pd.Series]:
+        total = precision.groupby(t[level]).sum()  # 0 where the group has no estimates
+        mean = (precision * b).groupby(t[level]).sum() / total.where(total > 0)
+        return t[level].map(mean), t[level].map(1 / total.where(total > 0))
+
+    (pdc_c, pdc_v), (reg_c, reg_v) = centre("pdc_name"), centre("region")
+    c, v = pdc_c.fillna(reg_c), pdc_v.fillna(reg_v)
+    weight = (tau ** 2 / (tau ** 2 + s2)).where(has, 0.0)
+    post = c + weight * (b - c).where(has, 0.0)
+    sd = np.sqrt((weight * s2 + (1 - weight) ** 2 * v).where(has, tau ** 2 + v))
+    out = t.assign(pdc_growth=np.expm1(c), centre_from=np.where(pdc_c.notna(), "PDC", np.where(reg_c.notna(), "region", None)),
+                   weight=weight, growth=np.expm1(post), ci_lo=np.expm1(post - 1.96 * sd), ci_hi=np.expm1(post + 1.96 * sd))
+    out.attrs["tau"] = tau
+    return out
 
 
 def median_growth(sales: pd.DataFrame, regions: pd.DataFrame, min_sales: int, n_boot: int = 1000,

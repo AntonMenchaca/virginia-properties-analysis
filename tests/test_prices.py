@@ -6,7 +6,8 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.prices import (
-    _design, county_growth, fit_hedonic, fit_repeat_sales, flag_price_outliers, median_growth, repeat_sale_pairs,
+    _design, _interval, between_county_sd, fit_hedonic, fit_repeat_sales, flag_price_outliers, median_growth,
+    repeat_sale_pairs, shrunk_growth,
 )
 from src.build.build_db import build_regions
 from tests.factories import clean_table
@@ -215,7 +216,7 @@ def test_hedonic_raises_without_2024_sales():
         fit_hedonic(synthetic_sales(years=range(2020, 2024)))
 
 
-# County growth with fallback ------------------------------------------------------------------
+# County sales for the growth tests -----------------------------------------------------------
 
 @pytest.fixture
 def county_sales():
@@ -228,41 +229,10 @@ def county_sales():
     ], ignore_index=True)
 
 
-def test_thin_county_uses_pdc_fit_exactly(county_sales):
-    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
-    pdc = fit_hedonic(county_sales[county_sales.pdc_name == "PDC A"]).growth()[0]
-    assert out.loc["51001", "source"] == "PDC" and out.loc["51001", "growth"] == pytest.approx(pdc)
-
-
-def test_county_with_enough_rows_uses_its_own(county_sales):
-    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
-    assert out.loc["51003", "source"] == "county" and out.loc["51003", "n"] == 2000
-    assert out.loc["51003", "growth"] == pytest.approx(1.08 ** 4 - 1, abs=0.02)
-
-
-def test_unidentified_county_falls_back(county_sales):  # Review Focus 1
-    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
-    assert out.loc["51005", "source"] == "PDC"
-
-
-def test_pdc_too_thin_falls_back_to_region(county_sales):
-    out = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips")
-    assert out.loc["51007", "source"] == "region"
-
-
-def test_county_growth_works_with_repeat_sales_fit():
-    pairs = synthetic_pairs(0.05, range(2010, 2025), 3000, noise=0.05)
-    pairs = pairs.assign(county_fips="51003", pdc_name="PDC A", region="R1")
-    out = county_growth(pairs, REGIONS, min_n=500, fit=lambda d: fit_repeat_sales(d, start_year=2010))
-    row = out.set_index("county_fips").loc["51003"]
-    assert row.source == "county" and row.growth == pytest.approx(1.05 ** 4 - 1, abs=0.02)
-
-
-def test_ci_is_growth_plus_minus_1_96_se_in_log_space(county_sales):
-    row = county_growth(county_sales, REGIONS, min_n=300, fit=fit_hedonic).set_index("county_fips").loc["51003"]
-    se_log = row.se / (1 + row.growth)
-    assert row.ci_lo == pytest.approx((1 + row.growth) * np.exp(-1.96 * se_log) - 1)
-    assert row.ci_hi == pytest.approx((1 + row.growth) * np.exp(1.96 * se_log) - 1)
+def test_interval_is_growth_plus_minus_1_96_se_in_log_space():
+    lo, hi = _interval(0.40, 0.028)
+    se_log = 0.028 / 1.40
+    assert lo == pytest.approx(1.40 * np.exp(-1.96 * se_log) - 1) and hi == pytest.approx(1.40 * np.exp(1.96 * se_log) - 1)
 
 
 # Median baseline -------------------------------------------------------------------------------
@@ -314,12 +284,6 @@ def test_hedonic_raises_when_too_few_sales_for_its_terms():
     df = synthetic_sales(n=10, seed=50).assign(year=[2020, 2021, 2022, 2023, 2024] * 2)  # every year present
     with pytest.raises(ValueError, match="too few sales"):
         fit_hedonic(df, "full")
-
-
-def test_region_below_minimum_is_still_reported_and_labeled(county_sales):
-    # with a minimum above even the region's size, the region is the last resort: reported, but flagged
-    out = county_growth(county_sales, REGIONS, min_n=10_000, fit=fit_hedonic).set_index("county_fips")
-    assert (out.source == "region, below minimum").all() and out.growth.notna().all()
 
 
 # Standard errors with zip-level correlation ------------------------------------------------------
@@ -415,3 +379,124 @@ def test_many_outliers_do_not_hide_each_other():
 def test_outlier_threshold_is_adjustable():
     df = synthetic_sales(n=4000, noise=0.05)
     assert flag_price_outliers(df, k=2.0).sum() > flag_price_outliers(df, k=4.0).sum()
+
+
+# Shrinkage toward the PDC ---------------------------------------------------------------------
+
+class StubFit:
+    """A fit that reports a given log growth and its standard error."""
+    def __init__(self, rows: pd.DataFrame):
+        if rows.empty:
+            raise ValueError("no sales")
+        self.b, self.s = rows.b.iloc[0], rows.s.iloc[0]
+
+    def growth(self) -> tuple[float, float]:
+        return float(np.expm1(self.b)), float(self.s * np.exp(self.b))
+
+
+def simulated_counties(n_pdcs: int = 40, per_pdc: int = 8, tau: float = 0.03, seed: int = 0):
+    """Counties whose true log growth is their PDC's centre plus N(0, tau), each estimated with its own noise.
+    Returns (one row per county: the estimate `b`, its SE `s` and the truth, regions)."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for p in range(n_pdcs):
+        centre = rng.normal(0.35, 0.08)
+        for c in range(per_pdc):
+            s = rng.uniform(0.005, 0.10)
+            truth = centre + rng.normal(0, tau)
+            rows.append({"county_fips": f"{p:02d}{c:03d}", "county_name": f"C{p}-{c}", "pdc_name": f"PDC {p}",
+                         "region": f"R{p % 4}", "truth": truth, "centre_truth": centre, "b": truth + rng.normal(0, s),
+                         "s": s})
+    data = pd.DataFrame(rows)
+    return data, data[["county_fips", "county_name", "pdc_name", "region"]]
+
+
+def test_between_county_sd_recovers_the_true_spread():
+    data, _ = simulated_counties(tau=0.03)
+    assert between_county_sd(data.b, data.s, data.pdc_name) == pytest.approx(0.03, abs=0.008)
+
+
+def test_between_county_sd_is_zero_when_counties_agree():
+    data, _ = simulated_counties()
+    same = data.centre_truth  # every county in a PDC reports exactly the same figure
+    assert between_county_sd(same, data.s, data.pdc_name) == 0.0
+
+
+def test_shrunk_figures_beat_own_estimates_and_pdc_centres():
+    data, regions = simulated_counties()
+    out = shrunk_growth(data, regions, fit=StubFit).set_index("county_fips")
+    truth = np.expm1(data.set_index("county_fips").truth)
+    rmse = lambda col: float(np.sqrt(((out[col] - truth) ** 2).mean()))
+    assert rmse("growth") < 0.9 * rmse("own") and rmse("growth") < 0.9 * rmse("pdc_growth")
+
+
+def test_shrunk_intervals_cover_the_truth():
+    data, regions = simulated_counties(n_pdcs=80)
+    out = shrunk_growth(data, regions, fit=StubFit).set_index("county_fips")
+    truth = np.expm1(data.set_index("county_fips").truth)
+    assert 0.92 < ((out.ci_lo <= truth) & (truth <= out.ci_hi)).mean() < 0.98
+
+
+def test_precise_county_keeps_its_own_figure_and_a_noisy_one_takes_the_centre():
+    data, regions = simulated_counties()
+    data.loc[0, ["b", "s"]] = [0.90, 0.001]   # far from its PDC, but measured almost exactly
+    data.loc[1, ["b", "s"]] = [0.90, 0.60]    # as far, but nearly pure noise
+    out = shrunk_growth(data, regions, fit=StubFit)
+    assert out.weight[0] > 0.99 and out.growth[0] == pytest.approx(np.expm1(0.90), abs=0.005)
+    assert out.weight[1] < 0.02 and out.growth[1] == pytest.approx(out.pdc_growth[1], abs=0.01)
+
+
+def test_weight_is_spread_squared_over_spread_squared_plus_se_squared():
+    data, regions = simulated_counties()
+    out = shrunk_growth(data, regions, fit=StubFit, tau=0.04)
+    assert out.weight.to_numpy() == pytest.approx(0.04 ** 2 / (0.04 ** 2 + data.s.to_numpy() ** 2))
+    assert out.attrs["tau"] == 0.04
+
+
+def test_pdc_centre_is_the_precision_weighted_mean():
+    regions = REGIONS[REGIONS.pdc_name == "PDC A"]
+    data = pd.DataFrame({"county_fips": ["51001", "51003"], "b": [0.10, 0.30], "s": [0.01, 0.03]})
+    out = shrunk_growth(data, regions, fit=StubFit, tau=0.0)  # no real differences: everything pools
+    centre = (0.10 / 0.01 ** 2 + 0.30 / 0.03 ** 2) / (1 / 0.01 ** 2 + 1 / 0.03 ** 2)
+    assert (out.weight == 0).all()
+    assert out.growth.to_numpy() == pytest.approx(np.expm1(centre)) and out.pdc_growth.to_numpy() == pytest.approx(np.expm1(centre))
+
+
+def test_county_without_an_estimate_gets_its_pdc_centre_with_a_wider_interval():
+    data, regions = simulated_counties()
+    missing = data.county_fips[0]
+    out = shrunk_growth(data[data.county_fips != missing], regions, fit=StubFit).set_index("county_fips")
+    row, sibling = out.loc[missing], out.loc[data.county_fips[1]]
+    assert np.isnan(row.own) and row.weight == 0 and row.growth == pytest.approx(row.pdc_growth)
+    # it could be anywhere in its PDC's spread: at least +/- 1.96 tau around the centre
+    assert np.log1p(row.ci_hi) - np.log1p(row.growth) > 1.96 * out.attrs["tau"]
+    assert row.pdc_growth == pytest.approx(sibling.pdc_growth)
+
+
+def test_single_county_pdc_keeps_its_own_figure_and_interval():
+    regions = REGIONS[REGIONS.pdc_name.isin(["PDC A", "PDC C"])]
+    data = pd.DataFrame({"county_fips": ["51001", "51003", "51007"], "b": [0.20, 0.30, 0.50], "s": [0.02, 0.02, 0.05]})
+    row = shrunk_growth(data, regions, fit=StubFit, tau=0.03).set_index("county_fips").loc["51007"]
+    assert row.growth == pytest.approx(np.expm1(0.50))
+    assert row.ci_lo == pytest.approx(np.expm1(0.50 - 1.96 * 0.05)) and row.ci_hi == pytest.approx(np.expm1(0.50 + 1.96 * 0.05))
+
+
+def test_pdc_with_no_estimates_takes_its_regions_centre():
+    data = pd.DataFrame({"county_fips": ["51001", "51003"], "b": [0.20, 0.30], "s": [0.02, 0.02]})
+    out = shrunk_growth(data, REGIONS, fit=StubFit, tau=0.03).set_index("county_fips")  # PDC B and C have no rows
+    assert out.loc["51005", "centre_from"] == "region" and out.loc["51001", "centre_from"] == "PDC"
+    assert out.loc["51005", "growth"] == pytest.approx(np.expm1(0.25))
+
+
+def test_shrunk_growth_works_with_the_hedonic_fit(county_sales):
+    out = shrunk_growth(county_sales, REGIONS, fit=fit_hedonic).set_index("county_fips")
+    assert list(out.index) == list(REGIONS.county_fips) and out.growth.notna().all()
+    assert out.loc["51003", "n"] == 2000 and out.loc["51003", "own"] == pytest.approx(1.08 ** 4 - 1, abs=0.02)
+    assert np.isnan(out.loc["51005", "own"])  # no 2024 sales: its growth isn't identified
+
+
+def test_shrunk_growth_works_with_a_repeat_sales_fit():
+    pairs = synthetic_pairs(0.05, range(2010, 2025), 3000, noise=0.05)
+    pairs = pairs.assign(county_fips="51003", pdc_name="PDC A", region="R1")
+    out = shrunk_growth(pairs, REGIONS, fit=lambda d: fit_repeat_sales(d, start_year=2010), tau=0.03)
+    assert out.set_index("county_fips").loc["51003", "own"] == pytest.approx(1.05 ** 4 - 1, abs=0.02)

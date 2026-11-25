@@ -208,10 +208,11 @@ How growth is measured:
   homes with two recorded sales aren't a fair sample.
 - **Two populations:** single-family homes, and the full mix of types. They differ where condos are
   common.
-- **Thin counties:** a county reports its own figure only with enough sales for its estimate to be
-  mostly signal (reliability 0.8, about 4,500 single-family sales in 2020–2024). Otherwise it reports
-  its Planning District Commission's figure, then its region's (`prices.county_growth`), and every
-  figure says which.
+- **Thin counties:** every county's figure is its own estimate pulled toward the centre of its Planning
+  District Commission (PDC), by more the noisier the estimate is (`prices.shrunk_growth`). The weight on
+  its own estimate comes from its standard error and from how much counties in a PDC truly differ, so a
+  big county keeps its own figure and a thin one mostly takes its PDC's. Each figure carries its weight
+  and an interval.
 - **Rents:** RentCast's monthly zip averages, with the statewide seasonal pattern removed. Growth is a
   listing-weighted trend inside each stretch between RentCast source changes (`flag_rent_break`), of 6+
   months each. A county's rent growth is the median of its zips, and covers metro counties only.
