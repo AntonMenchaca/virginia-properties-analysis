@@ -187,11 +187,12 @@ def _design(df: pd.DataFrame, controls: str) -> pd.DataFrame:
 class HedonicFit:
     years: list[int]
     log_index: pd.Series      # by year, 0 in 2020
-    cov: np.ndarray           # HC1-robust covariance of log_index, in `years` order (2020's row and column are 0)
+    cov: np.ndarray           # robust covariance of log_index, in `years` order (2020's row and column are 0)
     n: int
     r2: float
     controls: str
     coef: pd.Series           # the control coefficients (everything but the year terms)
+    resid: pd.Series          # each sale's log price minus the fitted value, indexed like the input
 
     def growth(self, y0: int = BASE_YEAR, y1: int = WINDOW[1]) -> tuple[float, float]:
         return RepeatSalesFit.growth(self, y0, y1)  # same delta-method formula
@@ -250,7 +251,23 @@ def fit_hedonic(df: pd.DataFrame, controls: str = "full", se: str = "cluster") -
     log_index = pd.Series({yr: (0.0 if yr == BASE_YEAR else beta[list(X.columns).index(f"y{yr}")]) for yr in years})
     r2 = 1 - np.sum(resid ** 2) / np.sum((ya - ya.mean()) ** 2)
     coef = pd.Series(beta, index=X.columns).drop(index=[f"y{yr}" for yr in free])
-    return HedonicFit(years, log_index, full_cov, int(n), float(r2), controls, coef)
+    return HedonicFit(years, log_index, full_cov, int(n), float(r2), controls, coef, pd.Series(resid, index=df.index))
+
+
+OUTLIER_K = 3.0
+
+
+def flag_price_outliers(df: pd.DataFrame, k: float = OUTLIER_K) -> pd.Series:
+    """True for sales priced far from what their attributes and zip predict (distressed or otherwise not
+    like-for-like sales). Where their share changes between years, the index reads the change as price growth.
+
+    The residual of the full model is centred on the median residual of the sale's PDC and year, so a place isn't
+    judged against the statewide path, and a median isn't pulled by the outliers themselves. A sale is flagged
+    when that is more than `k` robust standard deviations (1.4826 x the median absolute deviation) from zero."""
+    resid = fit_hedonic(df, "full", se="hc1").resid
+    centred = resid - resid.groupby([df.pdc_name.to_numpy(), df.year.to_numpy()]).transform("median")
+    spread = 1.4826 * (centred - centred.median()).abs().median()
+    return (centred.abs() > k * spread).rename("price_outlier")
 
 
 # County growth with the county -> PDC -> region fallback ----------------------------------------

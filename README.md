@@ -200,13 +200,16 @@ tests cover.
 How growth is measured:
 - **Prices: a hedonic index** (`prices.fit_hedonic`). Each sale's log price is regressed on its sale
   year plus its square footage, lot size, bedrooms, bathrooms, age, property type and zip. The year
-  terms are price growth with those held fixed. A repeat-sales index (`prices.fit_repeat_sales`) is
+  terms are price growth with those held fixed. Sales priced far from what those predict (about 5%,
+  such as distressed sales) are flagged by `prices.flag_price_outliers` and left out of the fits: where
+  their share changes between years, the index would read the change as growth. Standard errors are
+  clustered by zip. A repeat-sales index (`prices.fit_repeat_sales`) is
   kept only as a check: RentCast records a home's earlier sales mostly when it resold recently, so the
   homes with two recorded sales aren't a fair sample.
 - **Two populations:** single-family homes, and the full mix of types. They differ where condos are
   common.
 - **Thin counties:** a county reports its own figure only with enough sales for its estimate to be
-  mostly signal (reliability 0.8, about 4,200 single-family sales in 2020–2024). Otherwise it reports
+  mostly signal (reliability 0.8, about 4,500 single-family sales in 2020–2024). Otherwise it reports
   its Planning District Commission's figure, then its region's (`prices.county_growth`), and every
   figure says which.
 - **Rents:** RentCast's monthly zip averages, with the statewide seasonal pattern removed. Growth is a

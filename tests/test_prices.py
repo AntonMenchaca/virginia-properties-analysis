@@ -6,7 +6,7 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.prices import (
-    _design, county_growth, fit_hedonic, fit_repeat_sales, median_growth, repeat_sale_pairs,
+    _design, county_growth, fit_hedonic, fit_repeat_sales, flag_price_outliers, median_growth, repeat_sale_pairs,
 )
 from src.build.build_db import build_regions
 from tests.factories import clean_table
@@ -364,3 +364,54 @@ def test_cluster_se_never_falls_below_hc1_with_few_zips():
 def test_cluster_se_falls_back_to_hc1_for_a_single_zip():
     df = zip_shock_sales(n=1500, n_zips=1, shock=0.05, seed=7)
     assert fit_hedonic(df, se="cluster").growth() == fit_hedonic(df, se="hc1").growth()
+
+
+# Price outliers -----------------------------------------------------------------------------
+
+def test_flags_sales_priced_far_from_what_the_model_predicts():
+    df = synthetic_sales(n=4000, noise=0.05)
+    low, high = df.index[:40], df.index[40:60]
+    df.loc[low, "log_price"] -= 1.5   # sold at about 22% of what the home's features predict
+    df.loc[high, "log_price"] += 1.5
+    flag = flag_price_outliers(df)
+    assert flag[low].all() and flag[high].all()
+    assert flag.drop(low.union(high)).mean() < 0.01
+
+
+def test_a_fast_growing_pdc_is_not_flagged_for_being_fast():
+    # 10% of sales are in a PDC growing 25% a year; the rest grow 5%. Against one statewide path, the fast PDC's
+    # 2024 sales would all sit far above the prediction.
+    slow = synthetic_sales(rate=0.05, n=4500, seed=1, county="51003", noise=0.05)
+    fast = synthetic_sales(rate=0.25, n=500, seed=2, county="51005", noise=0.05)
+    fast["zip_code"] = "f" + fast.zip_code
+    df = pd.concat([slow, fast], ignore_index=True)
+    assert slow.pdc_name.iloc[0] != fast.pdc_name.iloc[0]
+    flag = flag_price_outliers(df)
+    assert flag[df.county_fips == "51005"].mean() < 0.02
+
+
+def test_dropping_flagged_sales_recovers_growth_when_distressed_sales_fade():
+    # a fifth of 2020's sales are distressed (30% of value) and none of 2024's: the raw fit reads that as growth
+    df = synthetic_sales(rate=0.05, n=6000, noise=0.05)
+    rng = np.random.default_rng(3)
+    distressed = (df.year == 2020) & (rng.random(len(df)) < 0.20)
+    df.loc[distressed, "log_price"] += np.log(0.30)
+    true = 1.05 ** 4 - 1
+    assert fit_hedonic(df).growth()[0] > true + 0.15
+    flag = flag_price_outliers(df)
+    assert flag[distressed].mean() > 0.95
+    assert fit_hedonic(df[~flag]).growth()[0] == pytest.approx(true, abs=0.02)
+
+
+def test_many_outliers_do_not_hide_each_other():
+    # 15% of sales at half value: a plain standard deviation would grow to 0.25 and put them inside 3 SD
+    df = synthetic_sales(n=4000, noise=0.05)
+    half = np.random.default_rng(4).random(len(df)) < 0.15
+    df.loc[half, "log_price"] += np.log(0.5)
+    flag = flag_price_outliers(df)
+    assert flag[half].mean() > 0.99 and flag[~half].mean() < 0.02
+
+
+def test_outlier_threshold_is_adjustable():
+    df = synthetic_sales(n=4000, noise=0.05)
+    assert flag_price_outliers(df, k=2.0).sum() > flag_price_outliers(df, k=4.0).sum()
