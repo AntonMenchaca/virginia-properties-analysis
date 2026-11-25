@@ -197,10 +197,19 @@ class HedonicFit:
         return RepeatSalesFit.growth(self, y0, y1)  # same delta-method formula
 
 
-def fit_hedonic(df: pd.DataFrame, controls: str = "full") -> HedonicFit:
-    """Time-dummy hedonic index for the sales in `df` (2020 = 0). Raises ValueError if 2020 or 2024 has no sales."""
+SE_METHODS = ("hc1", "cluster")
+
+
+def fit_hedonic(df: pd.DataFrame, controls: str = "full", se: str = "cluster") -> HedonicFit:
+    """Time-dummy hedonic index for the sales in `df` (2020 = 0). Raises ValueError if 2020 or 2024 has no sales.
+
+    se: "hc1" (heteroscedasticity-robust, treats sales as independent) or "cluster" (CR1, clustered by zip, since
+    sales in the same zip share local shocks; never below HC1, because with only a few zips CR1 runs too small,
+    and with one zip it falls back to HC1)."""
     if controls not in CONTROLS:
         raise ValueError(f"controls must be one of {CONTROLS}")
+    if se not in SE_METHODS:
+        raise ValueError(f"se must be one of {SE_METHODS}")
     years = sorted(df.year.unique())
     if BASE_YEAR not in years or WINDOW[1] not in years:
         raise ValueError(f"growth {BASE_YEAR}-{WINDOW[1]} isn't identified: no sales in one of those years")
@@ -227,6 +236,14 @@ def fit_hedonic(df: pd.DataFrame, controls: str = "full") -> HedonicFit:
     meat = (Xa * resid[:, None] ** 2).T @ Xa
     cov_all = bread @ meat @ bread * n / (n - k - n_absorbed)  # HC1
     yi = [list(X.columns).index(f"y{yr}") for yr in free]
+    if se == "cluster" and df.zip_code.nunique() >= 2:
+        # per-zip score sums: zip fixed effects are nested in the clusters, so they don't count against the dof
+        scores = pd.DataFrame(Xa * resid[:, None]).groupby(df.zip_code.to_numpy()).sum().to_numpy()
+        g = scores.shape[0]
+        cr1 = bread @ (scores.T @ scores) @ bread * (g / (g - 1)) * ((n - 1) / (n - k))
+        end = list(X.columns).index(f"y{WINDOW[1]}")  # the term that carries the growth estimate
+        if cr1[end, end] > cov_all[end, end]:
+            cov_all = cr1
     full_cov = np.zeros((len(years), len(years)))
     pos = [years.index(yr) for yr in free]
     full_cov[np.ix_(pos, pos)] = cov_all[np.ix_(yi, yi)]

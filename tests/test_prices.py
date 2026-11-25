@@ -320,3 +320,47 @@ def test_region_below_minimum_is_still_reported_and_labeled(county_sales):
     # with a minimum above even the region's size, the region is the last resort: reported, but flagged
     out = county_growth(county_sales, REGIONS, min_n=10_000, fit=fit_hedonic).set_index("county_fips")
     assert (out.source == "region, below minimum").all() and out.growth.notna().all()
+
+
+# Standard errors with zip-level correlation ------------------------------------------------------
+
+def zip_shock_sales(n: int, n_zips: int, shock: float, seed: int) -> pd.DataFrame:
+    """synthetic_sales plus a shock shared by every sale in the same zip and year (local market moves)."""
+    rng = np.random.default_rng([seed, 1])  # a separate stream: reusing `seed` would tie each zip to one year
+    df = synthetic_sales(n=n, seed=seed, noise=0.05)
+    df["zip_code"] = rng.choice([f"z{i}" for i in range(n_zips)], n)
+    shocks = {(z, y): rng.normal(0, shock) for z in df.zip_code.unique() for y in range(2020, 2025)}
+    df["log_price"] += [shocks[(z, y)] for z, y in zip(df.zip_code, df.year)]
+    return df
+
+
+def monte_carlo(se_method: str, n_sims: int = 60, n_zips: int = 20, **kw) -> tuple[float, float]:
+    """Empirical SD of the growth estimate across simulations, and the mean SE the method reports."""
+    est, ses = [], []
+    for s in range(n_sims):
+        g, se = fit_hedonic(zip_shock_sales(n=2000, n_zips=n_zips, shock=0.05, seed=100 + s), "full",
+                            se=se_method, **kw).growth()
+        est.append(g)
+        ses.append(se)
+    return float(np.std(est, ddof=1)), float(np.mean(ses))
+
+
+def test_hc1_understates_se_when_zips_share_shocks():
+    sd, se = monte_carlo("hc1")
+    assert se < 0.75 * sd  # 60 simulations pin the SD to about 9%
+
+
+def test_cluster_se_matches_the_spread_of_estimates():
+    sd, se = monte_carlo("cluster")
+    assert 0.75 * sd < se < 1.3 * sd
+
+
+def test_cluster_se_never_falls_below_hc1_with_few_zips():
+    # with 2 zips and no zip shocks, CR1 is far too small (zip effects absorb most of each zip's score sum)
+    df = zip_shock_sales(n=2000, n_zips=2, shock=0.0, seed=5)
+    assert fit_hedonic(df, se="cluster").growth()[1] >= fit_hedonic(df, se="hc1").growth()[1]
+
+
+def test_cluster_se_falls_back_to_hc1_for_a_single_zip():
+    df = zip_shock_sales(n=1500, n_zips=1, shock=0.05, seed=7)
+    assert fit_hedonic(df, se="cluster").growth() == fit_hedonic(df, se="hc1").growth()
