@@ -164,3 +164,74 @@ def predict_baseline(model: Baseline, sales: pd.DataFrame, zips: pd.DataFrame) -
     """The regression's prediction of the time-adjusted price: house part + intercept + zip effect."""
     house = _house_design(sales, model.columns).to_numpy(float) @ model.coef.to_numpy()
     return pd.Series(house + model.intercept, index=sales.index) + zip_effect_for(model, sales, zips)
+
+
+# Model 2: LightGBM ------------------------------------------------------------------------------
+
+CATEGORICALS = ["pdc_name", "county_fips", "property_type"]
+LGBM_NUMERIC = ["log_sqft", "log_lot", "bedrooms", "bathrooms", "age", "latitude", "longitude"]
+
+
+def lgbm_features(sales: pd.DataFrame, hood: pd.DataFrame, categories: dict | None = None) -> tuple[pd.DataFrame, dict]:
+    """LightGBM's inputs: the house, coordinates, PDC / county / property type as categoricals, and the zip's
+    neighborhood features (`hood`, indexed by zip_code). `categories` (from training) fixes each categorical's
+    levels, so a level training never saw becomes missing rather than a new code."""
+    X = sales[LGBM_NUMERIC].astype(float).copy()
+    categories = dict(categories or {})
+    for c in CATEGORICALS:
+        levels = categories.setdefault(c, sorted(sales[c].dropna().unique()))
+        X[c] = pd.Categorical(sales[c].where(sales[c].isin(levels)), categories=levels)
+    X = pd.concat([X, hood.reindex(sales.zip_code).set_axis(sales.index)], axis=1)
+    return X, categories
+
+
+def fit_lgbm(X: pd.DataFrame, y: pd.Series, params: dict, X_val: pd.DataFrame | None = None,
+             y_val: pd.Series | None = None, num_boost_round: int = 5000, early_stopping: int = 100):
+    """A LightGBM regression; with validation data it stops when the validation error hasn't improved for
+    `early_stopping` rounds and keeps the best iteration."""
+    import lightgbm as lgb
+
+    params = {"objective": "regression", "verbose": -1, **params}
+    train = lgb.Dataset(X, y, categorical_feature="auto")
+    if X_val is None:
+        return lgb.train(params, train, num_boost_round)
+    val = lgb.Dataset(X_val, y_val, reference=train, categorical_feature="auto")
+    return lgb.train(params, train, num_boost_round, valid_sets=[val],
+                     callbacks=[lgb.early_stopping(early_stopping, verbose=False)])
+
+
+# Scoring ----------------------------------------------------------------------------------------
+
+def metrics(y: pd.Series, yhat: pd.Series) -> dict:
+    """RMSE of log price, and the median absolute % error of the price, |exp(yhat - y) - 1|."""
+    r = np.asarray(yhat, float) - np.asarray(y, float)
+    return {"rmse": float(np.sqrt(np.mean(r ** 2))), "mdape": float(np.median(np.abs(np.expm1(r)))), "n": int(len(r))}
+
+
+def paired_bootstrap(y, a, b, clusters, n_boot: int = 1000, seed: int = 0) -> pd.DataFrame:
+    """Intervals for two models' metrics on the same sales and for their difference (b minus a), resampling
+    whole clusters (zips) with replacement, since sales in a zip share errors."""
+    y, a, b = (np.asarray(v, float) for v in (y, a, b))
+    codes, _ = pd.factorize(np.asarray(clusters))
+    members = [np.flatnonzero(codes == g) for g in range(codes.max() + 1)]
+
+    def stats(rows: np.ndarray) -> dict:
+        ma, mb = metrics(y[rows], a[rows]), metrics(y[rows], b[rows])
+        return {"rmse_a": ma["rmse"], "rmse_b": mb["rmse"], "rmse_diff": mb["rmse"] - ma["rmse"],
+                "rmse_ratio": mb["rmse"] / ma["rmse"], "mdape_a": ma["mdape"], "mdape_b": mb["mdape"],
+                "mdape_diff": mb["mdape"] - ma["mdape"]}
+
+    rng = np.random.default_rng(seed)
+    draws = pd.DataFrame([stats(np.concatenate([members[g] for g in rng.integers(0, len(members), len(members))]))
+                          for _ in range(n_boot)])
+    return pd.DataFrame({"estimate": pd.Series(stats(np.arange(len(y)))), "lo": draws.quantile(0.025),
+                         "hi": draws.quantile(0.975)})
+
+
+BAND_LABELS = ["Q1 (lowest)", "Q2", "Q3", "Q4", "Q5 (highest)"]
+
+
+def price_bands(train_log_price: pd.Series, log_price: pd.Series) -> pd.Categorical:
+    """Price quintiles with edges from the training years, so the bands are fixed before testing."""
+    edges = np.quantile(np.asarray(train_log_price, float), [0.2, 0.4, 0.6, 0.8])
+    return pd.cut(np.asarray(log_price, float), [-np.inf, *edges, np.inf], labels=BAND_LABELS)

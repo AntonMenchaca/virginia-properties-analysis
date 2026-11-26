@@ -4,8 +4,8 @@ import pytest
 
 from src.analysis.drivers import fit_stage1
 from src.analysis.model import (
-    INDEX_COLUMNS, Baseline, crossfit_index, fit_baseline, forecast_index, index_lookup, pdc_index, predict_baseline,
-    target, zip_effect_for,
+    CATEGORICALS, INDEX_COLUMNS, Baseline, crossfit_index, fit_baseline, fit_lgbm, forecast_index, index_lookup,
+    lgbm_features, metrics, paired_bootstrap, pdc_index, predict_baseline, price_bands, target, zip_effect_for,
 )
 
 MONTHS = pd.date_range("2020-01-01", "2024-12-01", freq="MS")
@@ -187,3 +187,83 @@ def test_predict_aligns_design_columns():  # Review Focus 2
     # rows predicted alone (only single-family homes, so get_dummies sees no condo) match the same rows in a mix
     sf_only = test.iloc[20:]
     pd.testing.assert_series_equal(predict_baseline(m, sf_only, zips), predict_baseline(m, test, zips).iloc[20:])
+
+
+
+# LightGBM, metrics, the bootstrap and price bands -------------------------------------------------
+
+def test_metrics_known_values():
+    y = pd.Series([12.0, 12.0, 12.0, 12.0])
+    r = np.array([0.1, -0.1, 0.2, -0.2])
+    m = metrics(y, y + r)
+    assert m["rmse"] == pytest.approx(np.sqrt(0.025)) and m["n"] == 4
+    assert m["mdape"] == pytest.approx(np.median(np.abs(np.expm1(r))))
+
+
+def lgbm_sales(n: int = 2000, seed: int = 0, counties=("A", "B")) -> tuple[pd.DataFrame, pd.DataFrame]:
+    rng = np.random.default_rng(seed)
+    zips = [f"z{i}" for i in range(10)]
+    sales = pd.DataFrame({"zip_code": rng.choice(zips, n), "pdc_name": "P1", "county_fips": rng.choice(list(counties), n),
+                          "property_type": "Single Family", "log_sqft": rng.normal(7.4, 0.3, n),
+                          "log_lot": rng.normal(8.5, 0.5, n), "bedrooms": rng.integers(1, 7, n),
+                          "bathrooms": rng.choice([1.0, 2.0, 3.0], n), "age": rng.integers(0, 100, n),
+                          "latitude": rng.uniform(36.5, 39.5, n), "longitude": rng.uniform(-83, -76, n)})
+    hood = pd.DataFrame({"PC1": rng.normal(size=10)}, index=pd.Index(zips, name="zip_code"))
+    return sales, hood
+
+
+def test_lgbm_learns_a_step_better_than_mean():
+    sales, hood = lgbm_sales()
+    y = pd.Series(np.where(sales.latitude > 38, 0.5, 0.0) + np.random.default_rng(1).normal(0, 0.05, len(sales)),
+                  index=sales.index)
+    X, cats = lgbm_features(sales, hood)
+    assert set(CATEGORICALS) <= set(cats) and "PC1" in X and "latitude" in X
+    fit_rows, val_rows = X.index[:1500], X.index[1500:]
+    booster = fit_lgbm(X.loc[fit_rows], y[fit_rows], {"learning_rate": 0.1, "num_leaves": 15, "verbose": -1},
+                       X.loc[val_rows], y[val_rows])
+    pred = booster.predict(X.loc[val_rows], num_iteration=booster.best_iteration)
+    assert np.sqrt(np.mean((pred - y[val_rows]) ** 2)) < 0.5 * y.std()
+
+
+def test_lgbm_features_unseen_category():  # Review Focus 4
+    train, hood = lgbm_sales(counties=("A", "B"))
+    test, _ = lgbm_sales(n=50, seed=2, counties=("C",))
+    _, cats = lgbm_features(train, hood)
+    Xt, _ = lgbm_features(test, hood, cats)
+    assert isinstance(Xt.county_fips.dtype, pd.CategoricalDtype)
+    assert list(Xt.county_fips.cat.categories) == ["A", "B"] and Xt.county_fips.isna().all()
+
+
+def test_paired_bootstrap_known_difference():
+    rng = np.random.default_rng(3)
+    n = 20000
+    y = pd.Series(rng.normal(12, 0.5, n))
+    a, b = y + rng.normal(0, 0.20, n), y + rng.normal(0, 0.25, n)
+    clusters = pd.Series(rng.integers(0, 2000, n))
+    bt = paired_bootstrap(y, a, b, clusters, n_boot=300, seed=0)
+    lo, hi = bt.loc["rmse_diff", ["lo", "hi"]]
+    assert lo < 0.05 < hi and lo > 0
+    assert set(bt.index) == {"rmse_a", "rmse_b", "rmse_diff", "rmse_ratio", "mdape_a", "mdape_b", "mdape_diff"}
+
+
+def test_paired_bootstrap_resamples_clusters():  # Review Focus 5
+    rng = np.random.default_rng(4)
+    sizes = np.r_[1, 2000, rng.integers(1, 50, 300)]
+    clusters = pd.Series(np.repeat(np.arange(len(sizes)), sizes))
+    y = pd.Series(np.zeros(len(clusters)))
+    shift = rng.normal(0, 0.2, len(sizes))[clusters.to_numpy()]  # errors shared within a cluster
+    a, b = y + shift + rng.normal(0, 0.05, len(y)), y + rng.normal(0, 0.05, len(y))
+    clustered = paired_bootstrap(y, a, b, clusters, n_boot=300, seed=0)
+    rows = paired_bootstrap(y, a, b, pd.Series(np.arange(len(y))), n_boot=300, seed=0)
+    width = lambda t: t.loc["rmse_diff", "hi"] - t.loc["rmse_diff", "lo"]
+    assert width(clustered) > 2 * width(rows)
+    pd.testing.assert_frame_equal(clustered, paired_bootstrap(y, a, b, clusters, n_boot=300, seed=0))
+
+
+def test_price_bands_use_training_edges():
+    train = pd.Series(np.log(np.linspace(100_000, 500_000, 1000)))
+    bands = price_bands(train, pd.Series(np.log([90_000, 310_000, 2_000_000])))  # 310k: the 52.5th percentile
+    assert list(bands) == ["Q1 (lowest)", "Q3", "Q5 (highest)"]
+    # a test year priced entirely above training stays in the top band (test-year quantiles would spread it)
+    high = price_bands(train, pd.Series(np.log(np.linspace(600_000, 900_000, 50))))
+    assert set(high) == {"Q5 (highest)"}
