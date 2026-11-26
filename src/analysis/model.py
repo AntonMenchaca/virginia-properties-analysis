@@ -81,8 +81,10 @@ def target(sales: pd.DataFrame, index: pd.DataFrame) -> pd.Series:
 
 def crossfit_index(train: pd.DataFrame, test: pd.DataFrame, min_sales: int, k: int = 5, seed: int = 0) -> pd.Series:
     """The valuation index for test sales: split them into k folds at random; each fold's index comes from the
-    training sales plus the other folds' test sales, so no sale's own price enters its own index."""
-    fold = np.random.default_rng(seed).permutation(len(test)) % k
+    training sales plus the other folds' test sales, so no sale's own price enters its own index. A sale's fold
+    comes from a hash of its identity (property and month, salted by `seed`), so row order doesn't matter."""
+    key = test.property_id.astype(str) + "|" + pd.to_datetime(test.sale_month).dt.strftime("%Y-%m") + f"|{seed}"
+    fold = (pd.util.hash_pandas_object(key, index=False).to_numpy() % np.uint64(k)).astype(int)
     months = _month_range(train, test)
     out = pd.Series(np.nan, index=test.index, name="index_level")
     for j in range(k):
@@ -202,7 +204,10 @@ def fit_lgbm(X: pd.DataFrame, y: pd.Series, params: dict, X_val: pd.DataFrame | 
     `early_stopping` rounds and keeps the best iteration."""
     import lightgbm as lgb
 
-    params = {"objective": "regression", "verbose": -1, **params}
+    # deterministic: the same data gives the same model on every run (multithreaded histograms otherwise sum
+    # floats in varying order)
+    params = {"objective": "regression", "verbose": -1, "seed": 0, "deterministic": True, "force_row_wise": True,
+              **params}
     train = lgb.Dataset(X, y, categorical_feature="auto")
     if X_val is None:
         return lgb.train(params, train, num_boost_round)

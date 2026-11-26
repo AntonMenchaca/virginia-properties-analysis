@@ -161,6 +161,7 @@ def hedonic_sample(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
           AND coalesce(s.attr_trust, '') <> 'contradicted'
           AND p.square_footage > 0
           AND p.bedrooms IS NOT NULL AND p.bathrooms IS NOT NULL AND p.year_built IS NOT NULL
+        ORDER BY s.property_id, s.sale_date  -- a fixed order: folds and LightGBM's bins depend on row order
     """).df()
 
 

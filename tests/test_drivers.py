@@ -658,3 +658,18 @@ def test_stage1_effect_centre_restores_zip_levels():
     z = fit.zip_effects.set_index("zip_code")
     assert np.allclose(z.effect + fit.effect_centre, u.groupby(df.zip_code).mean()[z.index])
     assert np.isnan(fit_stage1(df, blocks={"house", "time"}).effect_centre)
+
+
+
+def test_hedonic_sample_is_ordered(con):
+    # DuckDB's parallel scans return rows in any order; downstream folds and LightGBM bins depend on order
+    build_regions(con)
+    rows = [{"property_id": pid, "sale_date": date(2022, m, 1), "sale_price": 300_000, "county_fips_final": "51013",
+             "zip_code": "22201", "is_market_sale": True, "attr_trust": "confirmed", "period": "2020_2024",
+             "property_type": "Single Family"} for pid, m in (("c", 5), ("a", 9), ("b", 1), ("a", 2))]
+    clean_table(con, "sales", SALES, rows)
+    clean_table(con, "properties", PROPERTIES, [
+        {"id": pid, "flag_sqft_implausible": False, "square_footage": 1500, "lot_size": 5000, "bedrooms": 3,
+         "bathrooms": 2.0, "year_built": 1990} for pid in "abc"])
+    s = hedonic_sample(con)
+    assert list(zip(s.property_id, pd.to_datetime(s.sale_month).dt.month)) == [("a", 2), ("a", 9), ("b", 1), ("c", 5)]

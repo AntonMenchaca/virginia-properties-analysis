@@ -33,6 +33,7 @@ def market_sales(per_pdc: dict[str, int], seed: int = 0, noise: float = 0.05, mo
             "log_price": path[month].to_numpy() + 0.8 * log_sqft + zip_effect[z].to_numpy() + rng.normal(0, noise, n),
             "log_sqft": log_sqft, "log_lot": rng.normal(8.5, 0.5, n), "bedrooms": rng.integers(1, 7, n),
             "bathrooms": rng.choice([1.0, 2.0, 3.0], n), "age": rng.integers(0, 100, n),
+            "property_id": [f"{p}-{i}" for i in range(n)],
         }))
     return pd.concat(frames, ignore_index=True), paths
 
@@ -330,3 +331,25 @@ def test_flag_training_outliers_without_2024():
     flag = flag_training_outliers(train)
     assert flag.index.equals(train.index) and flag[bad].all()
     assert flag.drop(bad).mean() < 0.01
+
+
+def test_fit_lgbm_is_reproducible():
+    # the notebook must give the same model every run: multithreaded LightGBM isn't, unless made deterministic
+    sales, hood = lgbm_sales(n=6000, seed=7)
+    y = pd.Series(np.where(sales.latitude > 38, 0.5, 0.0) + 0.3 * sales.log_sqft
+                  + np.random.default_rng(8).normal(0, 0.1, len(sales)), index=sales.index)
+    X, _ = lgbm_features(sales, hood)
+    params = {"learning_rate": 0.1, "num_leaves": 63, "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1}
+    a = fit_lgbm(X, y, params, num_boost_round=200).predict(X)
+    b = fit_lgbm(X, y, params, num_boost_round=200).predict(X)
+    assert np.array_equal(a, b)
+
+
+
+def test_crossfit_index_ignores_row_order():
+    # folds come from each sale's identity, not its row position, so shuffling the test rows changes nothing
+    sales, _ = market_sales({"A": 3000}, seed=6)
+    train, test = split(sales)
+    a = crossfit_index(train, test, min_sales=500)
+    b = crossfit_index(train, test.sample(frac=1, random_state=3), min_sales=500)
+    pd.testing.assert_series_equal(a, b.reindex(a.index))
