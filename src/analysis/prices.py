@@ -148,7 +148,8 @@ def hedonic_sample(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     year built. Lot size may be missing (it is for 59% of condos): requiring it would drop most condos, so
     the model uses a missing-lot indicator instead."""
     return con.execute("""
-        SELECT s.property_id, year(s.sale_date) AS year, s.county_fips_final AS county_fips, r.pdc_name, r.region,
+        SELECT s.property_id, year(s.sale_date) AS year, date_trunc('month', s.sale_date)::DATE AS sale_month,
+               s.attr_trust, s.county_fips_final AS county_fips, r.pdc_name, r.region,
                s.zip_code, s.property_type, ln(s.sale_price) AS log_price, ln(p.square_footage) AS log_sqft,
                CASE WHEN p.lot_size > 0 THEN ln(p.lot_size) END AS log_lot, p.bedrooms, p.bathrooms,
                least(greatest(year(s.sale_date) - p.year_built, 0), 150) AS age
@@ -202,6 +203,23 @@ class HedonicFit:
 SE_METHODS = ("hc1", "cluster")
 
 
+def _robust_cov(Xa: np.ndarray, resid: np.ndarray, clusters: np.ndarray,
+                n_absorbed: int) -> tuple[np.ndarray, np.ndarray | None]:
+    """HC1 and CR1 (clustered) covariances of a least-squares fit, CR1 None with fewer than 2 clusters.
+    `n_absorbed` fixed effects were removed by demeaning: they count against HC1's degrees of freedom, but not
+    CR1's when nested in the clusters."""
+    n, k = Xa.shape
+    bread = np.linalg.pinv(Xa.T @ Xa)
+    meat = (Xa * resid[:, None] ** 2).T @ Xa
+    hc1 = bread @ meat @ bread * n / (n - k - n_absorbed)
+    scores = pd.DataFrame(Xa * resid[:, None]).groupby(clusters).sum().to_numpy()
+    g = scores.shape[0]
+    if g < 2:
+        return hc1, None
+    cr1 = bread @ (scores.T @ scores) @ bread * (g / (g - 1)) * ((n - 1) / (n - k))
+    return hc1, cr1
+
+
 def fit_hedonic(df: pd.DataFrame, controls: str = "full", se: str = "cluster") -> HedonicFit:
     """Time-dummy hedonic index for the sales in `df` (2020 = 0). Raises ValueError if 2020 or 2024 has no sales.
 
@@ -234,15 +252,9 @@ def fit_hedonic(df: pd.DataFrame, controls: str = "full", se: str = "cluster") -
         raise ValueError(f"too few sales ({n}) for {k + n_absorbed} terms")
     beta, *_ = np.linalg.lstsq(Xa, ya, rcond=None)
     resid = ya - Xa @ beta
-    bread = np.linalg.pinv(Xa.T @ Xa)
-    meat = (Xa * resid[:, None] ** 2).T @ Xa
-    cov_all = bread @ meat @ bread * n / (n - k - n_absorbed)  # HC1
+    cov_all, cr1 = _robust_cov(Xa, resid, df.zip_code.to_numpy(), n_absorbed)
     yi = [list(X.columns).index(f"y{yr}") for yr in free]
-    if se == "cluster" and df.zip_code.nunique() >= 2:
-        # per-zip score sums: zip fixed effects are nested in the clusters, so they don't count against the dof
-        scores = pd.DataFrame(Xa * resid[:, None]).groupby(df.zip_code.to_numpy()).sum().to_numpy()
-        g = scores.shape[0]
-        cr1 = bread @ (scores.T @ scores) @ bread * (g / (g - 1)) * ((n - 1) / (n - k))
+    if se == "cluster" and cr1 is not None:
         end = list(X.columns).index(f"y{WINDOW[1]}")  # the term that carries the growth estimate
         if cr1[end, end] > cov_all[end, end]:
             cov_all = cr1
