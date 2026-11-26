@@ -105,6 +105,43 @@ def robust_bw_factor(values: np.ndarray) -> float:
     return 0.9 * spread / sd * len(values) ** -0.2
 
 
+def jitter_round_prices(prices: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Sale prices with the rounding undone at random: a multiple of $5,000 spread uniformly over +/- $2,500, other
+    multiples of $1,000 over +/- $500, and prices ending in 900 ("$324,900") over the $500 below the next $1,000.
+    Other prices are left alone. A KDE feature that survives this isn't the rounding."""
+    p = np.asarray(prices, dtype=float).copy()
+    on_5k = p % 5_000 == 0
+    on_1k = (p % 1_000 == 0) & ~on_5k
+    ends_900 = p % 1_000 == 900
+    p[on_5k] += rng.uniform(-2_500, 2_500, on_5k.sum())
+    p[on_1k] += rng.uniform(-500, 500, on_1k.sum())
+    p[ends_900] += rng.uniform(-400, 100, ends_900.sum())
+    return p
+
+
+def lscv_bandwidth(x: np.ndarray, lo: float = 1e-4, hi: float = 1.0) -> float:
+    """The least-squares cross-validation bandwidth of a Gaussian KDE: the width minimising
+    integral(f^2) - (2/n) * sum of the leave-one-out density at each point, searched on a log grid between `lo`
+    and `hi` (in data units) and refined around the best grid point. Pairwise, so O(n^2): sample large data."""
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    d2 = (x[:, None] - x[None, :]) ** 2
+
+    def score(log_h: float) -> float:
+        h = np.exp(log_h)
+        f_sq = np.exp(-d2 / (4 * h * h)).sum() / (n * n * 2 * h * np.sqrt(np.pi))
+        k = np.exp(-d2 / (2 * h * h))
+        np.fill_diagonal(k, 0.0)
+        return f_sq - 2 * k.sum() / (n * (n - 1) * h * np.sqrt(2 * np.pi))
+
+    grid = np.linspace(np.log(lo), np.log(hi), 40)
+    best = grid[int(np.argmin([score(g) for g in grid]))]
+    step = grid[1] - grid[0]
+    fine = np.linspace(max(best - step, grid[0]), min(best + step, grid[-1]), 21)
+    return float(np.exp(fine[int(np.argmin([score(g) for g in fine]))]))
+
+
 def bandwidths(values: np.ndarray, factors: tuple[float, ...] = BW_FACTORS) -> pd.DataFrame:
     """KDE of `values` under Scott's rule, scipy's Silverman rule (Scott x 1.059), Silverman's robust rule and
     multiples of Scott's: the bandwidth in data units, the number of modes and where the highest one is.

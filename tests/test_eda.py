@@ -7,7 +7,8 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.eda import (
-    ACS_FEATURES, acs_feature_cv, acs_features, bandwidths, count_modes, robust_bw_factor, flag_removals, market_sales, rent_points, skew_table, zip_coverage,
+    ACS_FEATURES, acs_feature_cv, acs_features, bandwidths, count_modes, flag_removals, jitter_round_prices,
+    lscv_bandwidth, market_sales, rent_points, robust_bw_factor, skew_table, zip_coverage,
 )
 from src.build.build_db import build_regions
 from src.build.clean.rules import EXCLUSION_FLAGS
@@ -291,3 +292,34 @@ def test_robust_bw_falls_back_to_sd_when_iqr_is_zero():
     # Most values identical (heaped): IQR 0 would give a zero width; Silverman's rule then uses the sd alone.
     v = np.r_[np.full(900, 5.0), np.random.default_rng(5).normal(5, 1, 100)]
     assert robust_bw_factor(v) == pytest.approx(0.9 * len(v) ** -0.2)
+
+
+# Testing the bandwidth against rounded prices --------------------------------------------------------
+
+def test_jitter_spreads_round_prices_over_their_rounding_step():
+    prices = np.array([300_000, 301_000, 324_900, 312_345] * 2000)
+    out = jitter_round_prices(prices, np.random.default_rng(0))
+    on5k, on1k, ends900, other = out[0::4], out[1::4], out[2::4], out[3::4]
+    assert on5k.min() >= 297_500 and on5k.max() <= 302_500 and on5k.std() > 1_000   # within half of $5,000
+    assert on1k.min() >= 300_500 and on1k.max() <= 301_500 and on1k.std() > 200     # within half of $1,000
+    assert ends900.min() >= 324_500 and ends900.max() <= 325_000 and ends900.std() > 100  # "$324,900" spread below $325k
+    assert (other == 312_345).all()                                                 # unrounded prices untouched
+
+
+def test_jitter_leaves_no_ties_at_round_prices():
+    prices = np.full(1000, 250_000)
+    assert np.unique(jitter_round_prices(prices, np.random.default_rng(1))).size == 1000
+
+
+def test_lscv_bandwidth_is_near_the_normal_reference_on_smooth_data():
+    x = np.random.default_rng(2).normal(0, 1, 2000)
+    scott = 2000 ** -0.2  # Scott's width for unit sd
+    assert 0.6 * scott < lscv_bandwidth(x) < 1.6 * scott
+
+
+def test_lscv_bandwidth_collapses_on_heavily_tied_data():
+    # half the values sit on a coarse grid: cross-validation rewards fitting those spikes
+    rng = np.random.default_rng(3)
+    x = rng.normal(0, 1, 2000)
+    x[:1000] = np.round(x[:1000] * 4) / 4
+    assert lscv_bandwidth(x) < 0.1 * 2000 ** -0.2
