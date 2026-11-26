@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.analysis.drivers import Stage2Fit, fit_stage1, fit_stage2, local_level_smooth
-from src.analysis.prices import _design
+from src.analysis.prices import OUTLIER_K, _design
 
 INDEX_COLUMNS = ["pdc_name", "sale_month", "level", "level_se", "source"]
 FORECAST_RULES = ("level", "drift")
@@ -35,6 +35,16 @@ def _fit_index(sales: pd.DataFrame, months: pd.DatetimeIndex) -> pd.DataFrame:
     se.index = eff.index
     s = local_level_smooth(eff.reindex(months), se.reindex(months))
     return pd.DataFrame({"sale_month": months, "level": s.level.to_numpy(), "level_se": s.level_se.to_numpy()})
+
+
+def flag_training_outliers(sales: pd.DataFrame, k: float = OUTLIER_K) -> pd.Series:
+    """Phase 6's price-outlier rule (prices.flag_price_outliers) for any span of years, so it can be fitted on
+    the training years alone: stage 1's residual (house, zip and sale-year effects), centred on the median of
+    the sale's PDC and year, flagged beyond k robust SDs (1.4826 x MAD)."""
+    resid = fit_stage1(sales, time="year").resid
+    centred = resid - resid.groupby([sales.pdc_name.to_numpy(), sales.year.to_numpy()]).transform("median")
+    spread = 1.4826 * (centred - centred.median()).abs().median()
+    return (centred.abs() > k * spread).rename("price_outlier")
 
 
 def pdc_index(sales: pd.DataFrame, min_sales: int, months: pd.DatetimeIndex | None = None) -> pd.DataFrame:

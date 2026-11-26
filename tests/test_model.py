@@ -5,7 +5,7 @@ import pytest
 from src.analysis.drivers import fit_stage1
 from src.analysis.model import (
     CATEGORICALS, INDEX_COLUMNS, Baseline, crossfit_index, fit_baseline, fit_lgbm, forecast_index, index_lookup,
-    MIN_CELL, PII_COLUMNS, aggregate_errors, check_no_pii, lgbm_features, metrics, paired_bootstrap, pdc_index,
+    MIN_CELL, PII_COLUMNS, aggregate_errors, check_no_pii, flag_training_outliers, lgbm_features, metrics, paired_bootstrap, pdc_index,
     predict_baseline, price_bands, shap_by_area, shap_curves, target, write_export, zip_effect_for,
 )
 
@@ -318,3 +318,15 @@ def test_write_export_refuses_pii(tmp_path):
     assert not (tmp_path / "bad.parquet").exists()
     path = write_export(pd.DataFrame({"zip_code": ["22201"], "rmse": [0.2]}), "ok", tmp_path)
     assert path == tmp_path / "ok.parquet" and pd.read_parquet(path).rmse.iloc[0] == 0.2
+
+
+
+def test_flag_training_outliers_without_2024():
+    # training years only (no 2024 sales): 40 sales priced 60% below their prediction are flagged
+    sales, _ = market_sales({"A": 3000, "B": 3000}, seed=5)
+    train = sales[sales.year <= 2023].copy()
+    bad = train.index[:40]
+    train.loc[bad, "log_price"] += np.log(0.4)
+    flag = flag_training_outliers(train)
+    assert flag.index.equals(train.index) and flag[bad].all()
+    assert flag.drop(bad).mean() < 0.01
