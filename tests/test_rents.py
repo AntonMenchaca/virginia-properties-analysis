@@ -6,8 +6,8 @@ import pyarrow as pa
 import pytest
 
 from src.analysis.rents import (
-    RENT_MIN_MONTHS, add_segments, cluster, deseasonalize, parallel_analysis, seasonal_factors, signal_components,
-    variance_shares, fill_matrix, rent_change_matrix, rent_series, rent_svd,
+    RENT_MIN_MONTHS, add_segments, deseasonalize, parallel_analysis, seasonal_factors, signal_components,
+    variance_shares, rent_change_matrix, rent_series, resample_cell_medians, sampling_null,
     zip_rent_growth,
 )
 from tests.factories import clean_table, insert
@@ -91,7 +91,7 @@ def test_zip_rate_weights_segments_by_listings():
     assert rate == pytest.approx(0.25 * np.log(1.01) + 0.75 * np.log(1.03), abs=1e-9)
 
 
-# Rent-change matrix, SVD, clusters -------------------------------------------------------------
+# Rent-change matrix ----------------------------------------------------------------------------
 
 def test_change_from_missing_month_is_nan():  # Review Focus 5
     s = series(n=6, rate=0.01)
@@ -108,54 +108,6 @@ def test_change_into_break_month_is_nan():
 
 def test_matrix_spans_every_month():
     assert list(rent_change_matrix(series(n=6)).columns) == list(range(1, 57))
-
-
-def test_fill_keeps_zips_with_enough_months():
-    m = pd.DataFrame([[0.01] * 9 + [np.nan], [0.01] * 3 + [np.nan] * 7], index=["A", "B"], columns=range(1, 11))
-    assert list(fill_matrix(m, min_observed=0.5, fill="zero").index) == ["A"]
-
-
-def test_zip_mean_fill():
-    m = pd.DataFrame([[0.01, np.nan, 0.03]], index=["A"], columns=[1, 2, 3])
-    assert fill_matrix(m, 0.5, "zip_mean").loc["A", 2] == pytest.approx(0.02)
-
-
-def test_iterative_fill_recovers_a_matrix_of_its_rank():
-    rng = np.random.default_rng(0)
-    truth = np.outer(rng.normal(1, 0.3, 40), rng.normal(0.005, 0.01, 30)) \
-        + np.outer(rng.normal(0, 0.3, 40), rng.normal(0, 0.01, 30))          # rank 2
-    holes = rng.random(truth.shape) < 0.10
-    m = pd.DataFrame(np.where(holes, np.nan, truth))
-    filled = fill_matrix(m, 0.5, "iterative", rank=2).to_numpy()
-    assert np.max(np.abs(filled - truth)[holes]) < 1e-3
-
-
-def test_iterative_fill_with_too_high_a_rank_misses():
-    # documents why the rank is a decision: extra components fit the gaps themselves
-    rng = np.random.default_rng(0)
-    truth = np.outer(rng.normal(1, 0.3, 40), rng.normal(0.005, 0.01, 30))
-    holes = rng.random(truth.shape) < 0.10
-    m = pd.DataFrame(np.where(holes, np.nan, truth))
-    right = np.max(np.abs(fill_matrix(m, 0.5, "iterative", rank=1).to_numpy() - truth)[holes])
-    too_high = np.max(np.abs(fill_matrix(m, 0.5, "iterative", rank=3).to_numpy() - truth)[holes])
-    assert right < 1e-6 < too_high
-
-
-def test_svd_first_component_is_shared_trend():
-    rng = np.random.default_rng(1)
-    common = rng.normal(0.004, 0.01, 56)
-    loadings = rng.normal(1, 0.5, 100)
-    m = pd.DataFrame(np.outer(loadings, common) + rng.normal(0, 0.0005, (100, 56)), columns=range(1, 57))
-    scores, s, vt = rent_svd(m)
-    assert s[0] ** 2 / np.sum(s ** 2) > 0.8 and scores.shape == (100, 56)
-    assert abs(np.corrcoef(vt[0], common)[0, 1]) > 0.99
-
-
-def test_cluster_picks_three_separated_blobs():
-    rng = np.random.default_rng(2)
-    blobs = np.vstack([rng.normal(c, 0.1, (30, 2)) for c in ((0, 0), (3, 0), (0, 3))])
-    labels, sil = cluster(blobs, ks=[2, 3, 4, 5])
-    assert max(sil, key=sil.get) == 3 and len(set(labels[3])) == 3
 
 
 # Seasonal adjustment ----------------------------------------------------------------------------
@@ -219,3 +171,76 @@ def test_one_shared_trend_is_one_signal_component():
     rng = np.random.default_rng(2)
     x = np.outer(rng.normal(0, 1, 80), rng.normal(0, 1, 20)) + rng.normal(0, 1, (80, 20))
     assert signal_components(x, parallel_analysis(x, n_perm=100)) == 1
+
+
+# A null for differenced sampling noise -------------------------------------------------------------
+
+def sampled_cells(n_rows: int = 30, n_cols: int = 12, seed: int = 0, step: float = 0.0) -> pd.DataFrame:
+    """Sales values per (row, col) cell: each row has its own spread and each cell its own size, and nothing is
+    shared across rows except, optionally, a `step` that half the rows take in columns 4-7."""
+    rng = np.random.default_rng(seed)
+    sd, size = rng.uniform(0.2, 0.5, n_rows), rng.integers(30, 200, (n_rows, n_cols))
+    parts = []
+    for r in range(n_rows):
+        for c in range(n_cols):
+            shift = step if (r < n_rows // 2 and 4 <= c < 8) else 0.0
+            parts.append(pd.DataFrame({"row": r, "col": c, "value": rng.normal(shift, sd[r], size[r, c])}))
+    return pd.concat(parts, ignore_index=True)
+
+
+def differenced_medians(cells: pd.DataFrame) -> np.ndarray:
+    return np.diff(cells.groupby(["row", "col"]).value.median().unstack().to_numpy(), axis=1)
+
+
+def test_shuffle_null_mistakes_differenced_noise_for_signal():
+    # differencing makes each row's neighbouring columns move against each other, which shuffling columns destroys
+    found = [signal_components(x, parallel_analysis(x, n_perm=60, seed=s))
+             for s in range(8) for x in [differenced_medians(sampled_cells(seed=s))]]
+    assert sum(k > 0 for k in found) >= 5
+
+
+def test_sampling_null_finds_no_signal_in_differenced_noise():
+    found = [signal_components(differenced_medians(c), sampling_null(c, n_sim=60, seed=s))
+             for s in range(8) for c in [sampled_cells(seed=s)]]
+    assert sum(k > 0 for k in found) <= 1
+
+
+def test_sampling_null_detects_a_large_shared_step():
+    found = [signal_components(differenced_medians(c), sampling_null(c, n_sim=60, seed=s))
+             for s in range(4) for c in [sampled_cells(seed=s, step=0.3)]]
+    assert all(k >= 1 for k in found)
+
+
+def test_sampling_null_applies_the_same_transform():
+    cells = sampled_cells(seed=1)
+    rows_on_one_scale = lambda x: (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, ddof=1, keepdims=True)
+    plain, scaled = sampling_null(cells, n_sim=40, seed=0), sampling_null(cells, rows_on_one_scale, n_sim=40, seed=0)
+    assert not np.allclose(plain, scaled)
+    assert scaled == pytest.approx(sampling_null(cells, rows_on_one_scale, n_sim=40, seed=0))  # reproducible
+
+
+def test_resampled_medians_ignore_where_a_cell_is_centred():
+    # the null keeps each cell's size and spread but not its centre: shifting a whole cell changes nothing
+    cells = sampled_cells(seed=2)
+    shifted = cells.assign(value=cells.value + np.where((cells.row == 3) & (cells.col == 5), 1.0, 0.0))
+    a = resample_cell_medians(cells, np.random.default_rng(0))
+    b = resample_cell_medians(shifted, np.random.default_rng(0))
+    assert a.shape == (30, 12) and np.allclose(a, b)
+
+
+def test_resampled_medians_spread_like_the_sampling_noise_of_a_median():
+    # one cell of 400 draws from N(0, 1): a median of 400 has SD about 1.2533 / 20
+    cells = pd.DataFrame({"row": 0, "col": 0, "value": np.random.default_rng(5).normal(0, 1, 400)})
+    rng = np.random.default_rng(6)
+    draws = [resample_cell_medians(cells, rng)[0, 0] for _ in range(400)]
+    assert np.std(draws) == pytest.approx(1.2533 / 20, rel=0.2)
+
+
+def test_resampled_medians_keep_each_rows_own_noise_level():
+    # a quiet row (SD 0.1) and a noisy one (SD 1.0): their redrawn medians should differ in spread about tenfold
+    rng = np.random.default_rng(7)
+    cells = pd.concat([pd.DataFrame({"row": r, "col": c, "value": rng.normal(0, sd, 200)})
+                       for r, sd in ((0, 0.1), (1, 1.0)) for c in range(10)], ignore_index=True)
+    draws = np.array([resample_cell_medians(cells, rng) for _ in range(50)])
+    ratio = draws[:, 1, :].std() / draws[:, 0, :].std()
+    assert 6 < ratio < 16

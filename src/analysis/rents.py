@@ -100,12 +100,9 @@ def zip_rent_growth(series: pd.DataFrame, method: str = "trend", min_months: int
     return pd.DataFrame(rows)
 
 
-# Rent-change matrix, SVD and clusters -----------------------------------------------------------
-# The SVD works on monthly changes, not levels: a source change shifts a zip's level once, and on levels that
-# shift would become a component of its own.
+# Rent-change matrix, and testing a matrix of changes for shared patterns (SVD) ----------------------
 
 LAST_T = 56  # Dec 2024, counting months from Apr 2020
-FILLS = ("zero", "zip_mean", "iterative")
 
 
 def rent_change_matrix(series: pd.DataFrame) -> pd.DataFrame:
@@ -116,68 +113,6 @@ def rent_change_matrix(series: pd.DataFrame) -> pd.DataFrame:
     change = levels.diff(axis=1).loc[:, 1:]
     return change.mask(breaks.loc[:, 1:].eq(True))
 
-
-def fill_matrix(m: pd.DataFrame, min_observed: float, fill: str, rank: int = 3, tol: float = 1e-8,
-                max_iter: int = 200) -> pd.DataFrame:
-    """Keep zips with at least `min_observed` of their months observed, then fill the gaps: with 0 ("zero"),
-    the zip's mean change ("zip_mean"), or by repeated rank-`rank` SVD reconstruction ("iterative").
-
-    The iterative fill recovers the gaps only when `rank` matches the matrix's real structure; a rank set too
-    high lets the extra components fit the gap values themselves, so choose it from the data (the scree)."""
-    if fill not in FILLS:
-        raise ValueError(f"fill must be one of {FILLS}")
-    kept = m[m.notna().mean(axis=1) >= min_observed]
-    if fill == "zero":
-        return kept.fillna(0.0)
-    filled = kept.apply(lambda row: row.fillna(row.mean()), axis=1)
-    if fill == "zip_mean":
-        return filled
-    missing = kept.isna().to_numpy()
-    x = filled.to_numpy(float, copy=True)  # a writable copy: the gaps are overwritten in place
-    for _ in range(max_iter):
-        u, s, vt = np.linalg.svd(x, full_matrices=False)
-        recon = (u[:, :rank] * s[:rank]) @ vt[:rank]
-        step = np.max(np.abs(recon[missing] - x[missing])) if missing.any() else 0.0
-        x[missing] = recon[missing]
-        if step < tol:
-            break
-    return pd.DataFrame(x, index=kept.index, columns=kept.columns)
-
-
-def rent_svd(filled: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """SVD of the column-centered matrix (each month's average change across zips removed, so the components
-    describe how zips differ). Returns zip scores (U * S), singular values S, and time components Vt."""
-    x = filled.to_numpy(float)
-    u, s, vt = np.linalg.svd(x - x.mean(axis=0), full_matrices=False)
-    return u * s, s, vt
-
-
-def _silhouette(points: np.ndarray, labels: np.ndarray) -> float:
-    d = np.sqrt(((points[:, None, :] - points[None, :, :]) ** 2).sum(-1))
-    scores = []
-    for i, li in enumerate(labels):
-        own = labels == li
-        if own.sum() == 1:
-            scores.append(0.0)  # a single-point cluster has no defined silhouette
-            continue
-        a = d[i, own].sum() / (own.sum() - 1)
-        b = min(d[i, labels == lj].mean() for lj in set(labels) if lj != li)
-        scores.append((b - a) / max(a, b))
-    return float(np.mean(scores))
-
-
-def cluster(scores: np.ndarray, ks: list[int], seed: int = 0) -> tuple[dict[int, np.ndarray], dict[int, float]]:
-    """k-means (k-means++ start) for each k, with the mean silhouette of each clustering."""
-    from scipy.cluster.vq import kmeans2
-
-    labels, sil = {}, {}
-    for k in ks:
-        _, lab = kmeans2(scores, k, minit="++", rng=np.random.default_rng(seed))
-        labels[k], sil[k] = lab, _silhouette(scores, lab)
-    return labels, sil
-
-
-# Parallel analysis: which components are more than noise. Used for both the rent and the price SVD.
 
 def variance_shares(x: np.ndarray) -> np.ndarray:
     """Share of variance per component of the column-centered matrix."""
@@ -191,6 +126,32 @@ def parallel_analysis(x: np.ndarray, n_perm: int = 200, q: float = 95, seed: int
     rng = np.random.default_rng(seed)
     null = [variance_shares(np.column_stack([rng.permutation(col) for col in x.T])) for _ in range(n_perm)]
     return np.percentile(null, q, axis=0)
+
+
+def resample_cell_medians(cells: pd.DataFrame, rng: np.random.Generator) -> np.ndarray:
+    """One draw of pure sampling noise in a rows x cols matrix of cell medians. `cells` has one row per sale:
+    row, col, value. Each cell's values are centred on their own median and resampled with replacement at the
+    cell's size, so a draw keeps every cell's size and spread but nothing about where the cell is centred."""
+    centred = cells.value - cells.groupby(["row", "col"]).value.transform("median")
+    keys = pd.MultiIndex.from_frame(cells[["row", "col"]])
+    rows, cols = keys.levels[0], keys.levels[1]
+    out = np.full((len(rows), len(cols)), np.nan)
+    for (r, c), vals in centred.groupby([cells.row, cells.col]):
+        out[rows.get_loc(r), cols.get_loc(c)] = np.median(rng.choice(vals.to_numpy(), len(vals)))
+    return out
+
+
+def sampling_null(cells: pd.DataFrame, transform=None, n_sim: int = 200, q: float = 95, seed: int = 0) -> np.ndarray:
+    """The q-th percentile of each component's variance share when the matrix is pure sampling noise: cell medians
+    redrawn by resample_cell_medians, differenced along the columns, then `transform`ed as the real matrix was.
+
+    For a matrix of period-to-period changes this replaces parallel_analysis: differencing ties each row's
+    neighbouring columns together (one noisy level enters two changes, with opposite signs), and shuffling
+    columns destroys that tie, so the shuffled baseline sits too low and noise passes for shared timing."""
+    rng = np.random.default_rng(seed)
+    transform = transform or (lambda x: x)
+    sims = [variance_shares(transform(np.diff(resample_cell_medians(cells, rng), axis=1))) for _ in range(n_sim)]
+    return np.percentile(sims, q, axis=0)
 
 
 def signal_components(x: np.ndarray, null: np.ndarray) -> int:

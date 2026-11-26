@@ -227,8 +227,8 @@ How growth is measured:
   the vintage the notebook was checked against; delete a file to refresh it.
 
 The notebook also compares the median-based answers with the hedonic index, shows each region's
-year-by-year path, tests whether places moved apart over time with an SVD checked against shuffled data
-(they didn't, beyond noise), compares the results with FHFA and Zillow, and ends with a summary of what
+year-by-year path, tests whether counties moved apart over time with an SVD checked against simulated
+sampling noise (no shared pattern of 10% or more), compares the results with FHFA and Zillow, and ends with a summary of what
 Phase 6 settled.
 
 ## Layout
