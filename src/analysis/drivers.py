@@ -2,8 +2,8 @@
 
 Two stages. Stage 1, one row per sale: log price = house features + zip effect + sale-month effect. Its R² is
 split between those three blocks (house, location, time) by Shapley values, which average each block's added R²
-over every order the blocks could enter, so overlap between blocks (bigger homes in cheaper places) is shared
-rather than credited to whichever block comes first. Stage 2 (one row per zip) then explains the zip effects
+over every order the blocks could enter, so what two blocks explain together (without zip effects, a home's
+features partly stand in for where it is) is shared rather than credited to whichever block comes first. Stage 2 (one row per zip) then explains the zip effects
 with neighborhood traits from the ACS, at the level where the ACS actually varies.
 """
 
