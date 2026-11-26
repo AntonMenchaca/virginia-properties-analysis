@@ -328,3 +328,24 @@ def location_split(zips: pd.DataFrame, components: list[str], group: str = "pdc_
     local = 1 - r2[frozenset({"neighborhood", "group"})]
     out.loc["local"] = {"shapley": local, "own": local, "shared": 0.0}
     return out
+
+
+# Growth regression: which county traits predicted 2020-2024 growth ------------------------------
+
+@dataclass
+class MetaFit:
+    fit: WLSFit
+    tau: float   # spread of true county growth (log points) the predictors leave unexplained
+    n: int
+
+
+def meta_regression(counties: pd.DataFrame, predictors: list[str], cluster: str | None = "pdc_name") -> MetaFit:
+    """Each county's own 2020->2024 growth estimate (`own`, `own_se` from prices.shrunk_growth, never the shrunk
+    `growth`, which is pulled toward the PDC and would bias slopes on anything that varies by PDC), in log
+    growth, on the predictors. Weighted by 1 / (se^2 + tau^2), with tau the leftover spread between counties."""
+    d = counties.dropna(subset=["own", "own_se", *predictors])
+    y, se = np.log1p(d.own), d.own_se / (1 + d.own)
+    X = pd.concat([pd.DataFrame({"const": 1.0}, index=d.index), d[predictors]], axis=1)
+    tau = residual_tau(y, se, X)
+    fit = wls(y, X, 1 / (se ** 2 + tau ** 2), d[cluster] if cluster else None)
+    return MetaFit(fit, tau, len(d))

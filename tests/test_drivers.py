@@ -10,7 +10,7 @@ import duckdb
 
 from src.analysis.drivers import (
     BLOCKS, NEIGHBORHOOD_FEATURES, PRICE_VARIABLES, block_r2, fill_missing, fit_pca, fit_stage1, fit_stage2,
-    location_split, project, residual_tau, shapley_shares, varimax, wls,
+    location_split, meta_regression, project, residual_tau, shapley_shares, varimax, wls,
 )
 from src.analysis.eda import ACS_FEATURES, acs_features
 from src.analysis.prices import _design, _robust_cov, hedonic_sample
@@ -465,3 +465,66 @@ def test_location_split_sales_weights_use_sales():
     assert s.loc["local", "shapley"] == pytest.approx(1 - both)
     hood = 0.5 * (r2([z.PC1.to_numpy()]) + both - r2(dummies))
     assert s.loc["neighborhood", "shapley"] == pytest.approx(hood)
+
+
+
+# Growth meta-regression ---------------------------------------------------------------------------
+
+def county_table(seed: int, slopes=(0.05, -0.03), tau: float = 0.03, n: int = 130) -> pd.DataFrame:
+    """Counties whose true log growth is 0.35 + slopes . (x1, x2) + spread tau, estimated with noise own_se.
+    `own` and `own_se` are in growth units, as prices.shrunk_growth reports them."""
+    rng = np.random.default_rng(seed)
+    x1, x2 = rng.normal(size=n), rng.normal(size=n)
+    se_log = rng.uniform(0.01, 0.2, n)
+    log_g = 0.35 + slopes[0] * x1 + slopes[1] * x2 + rng.normal(0, tau, n) + rng.normal(0, 1, n) * se_log
+    own = np.expm1(log_g)
+    return pd.DataFrame({"county_fips": [f"51{i:03d}" for i in range(n)],
+                         "pdc_name": [f"P{i % 21}" for i in range(n)], "own": own, "own_se": se_log * (1 + own),
+                         "growth": rng.uniform(-5, 5, n), "x1": x1, "x2": x2})
+
+
+def test_meta_regression_recovers_slopes():
+    f = meta_regression(county_table(seed=0), ["x1", "x2"])
+    assert abs(f.fit.coef["x1"] - 0.05) < 2 * f.fit.se["x1"] and abs(f.fit.coef["x2"] + 0.03) < 2 * f.fit.se["x2"]
+    assert f.n == 130 and list(f.fit.coef.index) == ["const", "x1", "x2"]
+
+
+def test_meta_regression_interval_coverage():
+    covered = 0
+    for seed in range(200):
+        f = meta_regression(county_table(seed=100 + seed), ["x1", "x2"])
+        covered += abs(f.fit.coef["x1"] - 0.05) <= 1.96 * f.fit.se["x1"]
+    assert 0.90 <= covered / 200 <= 0.99
+
+
+def test_meta_regression_uses_own_not_shrunk():
+    c = county_table(seed=1)
+    a = meta_regression(c, ["x1"])
+    b = meta_regression(c.assign(growth=0.0), ["x1"])
+    pd.testing.assert_series_equal(a.fit.coef, b.fit.coef)
+
+
+def test_meta_regression_converts_to_log_growth():
+    # no noise and no spread: the log-scale slopes come back exactly
+    c = county_table(seed=2, tau=0.0)
+    c["own"] = np.expm1(0.35 + 0.05 * c.x1 - 0.03 * c.x2)
+    f = meta_regression(c, ["x1", "x2"])
+    assert f.fit.coef["x1"] == pytest.approx(0.05, abs=1e-10) and f.tau == 0.0
+
+
+def test_meta_regression_drops_missing_rows():
+    c = county_table(seed=3)
+    c.loc[[0, 1], "own"] = np.nan
+    c.loc[2, "x1"] = np.nan
+    assert meta_regression(c, ["x1", "x2"]).n == 127
+
+
+def test_meta_regression_weighting_beats_equal_weights():
+    # SEs from 0.01 to 0.2: precision weights should give a visibly less variable slope than equal weights
+    weighted, equal = [], []
+    for seed in range(60):
+        c = county_table(seed=500 + seed)
+        weighted.append(meta_regression(c, ["x1"]).fit.coef["x1"])
+        X = pd.DataFrame({"const": 1.0, "x1": c.x1})
+        equal.append(wls(np.log1p(c.own), X, pd.Series(np.ones(len(c)))).coef["x1"])
+    assert np.std(weighted) < 0.8 * np.std(equal)
