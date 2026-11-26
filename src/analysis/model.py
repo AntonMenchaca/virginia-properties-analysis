@@ -47,16 +47,19 @@ def flag_training_outliers(sales: pd.DataFrame, k: float = OUTLIER_K) -> pd.Seri
     return (centred.abs() > k * spread).rename("price_outlier")
 
 
-def pdc_index(sales: pd.DataFrame, min_sales: int, months: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+def pdc_index(sales: pd.DataFrame, min_sales: int, months: pd.DatetimeIndex | None = None,
+              own: set | None = None) -> pd.DataFrame:
     """A smoothed monthly market index for each PDC, relative to its first month. A PDC with fewer than `min_sales`
-    sales takes its region's index (fitted on all the region's sales) and is labelled "region"."""
+    sales takes its region's index (fitted on all the region's sales) and is labelled "region". `own`, if given,
+    fixes which PDCs get their own index instead of counting `sales`."""
     months = _month_range(sales) if months is None else months
     counts = sales.pdc_name.value_counts()
+    own = set(counts[counts >= min_sales].index) if own is None else set(own)
     region_of = sales.groupby("pdc_name").region.first()
     region_cache: dict[str, pd.DataFrame] = {}
     parts = []
     for pdc in sorted(counts.index):
-        if counts[pdc] >= min_sales:
+        if pdc in own:
             part, source = _fit_index(sales[sales.pdc_name == pdc], months), "PDC"
         else:
             r = region_of[pdc]
@@ -82,13 +85,17 @@ def target(sales: pd.DataFrame, index: pd.DataFrame) -> pd.Series:
 def crossfit_index(train: pd.DataFrame, test: pd.DataFrame, min_sales: int, k: int = 5, seed: int = 0) -> pd.Series:
     """The valuation index for test sales: split them into k folds at random; each fold's index comes from the
     training sales plus the other folds' test sales, so no sale's own price enters its own index. A sale's fold
-    comes from a hash of its identity (property and month, salted by `seed`), so row order doesn't matter."""
+    comes from a hash of its identity (property and month, salted by `seed`), so row order doesn't matter.
+    Which PDCs get their own index is decided on the training sales alone, as for the training target, so the
+    test-year term is on the same scale."""
     key = test.property_id.astype(str) + "|" + pd.to_datetime(test.sale_month).dt.strftime("%Y-%m") + f"|{seed}"
     fold = (pd.util.hash_pandas_object(key, index=False).to_numpy() % np.uint64(k)).astype(int)
     months = _month_range(train, test)
+    counts = train.pdc_name.value_counts()
+    own = set(counts[counts >= min_sales].index)
     out = pd.Series(np.nan, index=test.index, name="index_level")
     for j in range(k):
-        idx = pdc_index(pd.concat([train, test[fold != j]]), min_sales, months)
+        idx = pdc_index(pd.concat([train, test[fold != j]]), min_sales, months, own=own)
         out[test.index[fold == j]] = index_lookup(test[fold == j], idx)
     return out
 
@@ -108,7 +115,6 @@ def forecast_index(index: pd.DataFrame, months: list, rule: str) -> pd.DataFrame
         parts.append(pd.DataFrame({"pdc_name": pdc, "sale_month": months, "level": last + slope * ahead,
                                    "level_se": np.nan, "source": lv.source.iloc[-1]}))
     return pd.concat(parts, ignore_index=True)[INDEX_COLUMNS]
-
 
 
 # Model 1: the regression baseline (Phase 7's two stages) ---------------------------------------

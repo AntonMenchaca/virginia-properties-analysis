@@ -365,3 +365,16 @@ def test_lgbm_contributions_add_up_to_predictions():
     assert list(c.columns) == [*X.columns, "base"] and c.index.equals(X.index)
     assert np.allclose(c.sum(axis=1), booster.predict(X))
     assert c.latitude.abs().mean() > c.bedrooms.abs().mean()   # the step lives in latitude
+
+
+def test_crossfit_index_keeps_trainings_index_choice():
+    # a PDC just under min_sales in training but over it once test sales are added must keep its region's index
+    # in the 2024 term, as the training target did; otherwise the two are on different scales
+    sales, _ = market_sales({"A": 3000, "B": 1400}, seed=8)
+    train, test = split(sales)
+    min_sales = int((train.pdc_name == "B").sum()) + 50   # B misses on training alone, passes with test sales
+    assert (pd.concat([train, test]).pdc_name == "B").sum() >= min_sales
+    vals = crossfit_index(train, test, min_sales=min_sales)
+    b = test.pdc_name == "B"
+    region_only = crossfit_index(train.assign(pdc_name="R"), test.assign(pdc_name="R"), min_sales=0)
+    assert np.allclose(vals[b], region_only[b])          # B's term comes from the region index, as in training
