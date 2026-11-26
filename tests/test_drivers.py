@@ -631,3 +631,15 @@ def test_local_level_smoother_uses_both_sides():
     truth, y, se = random_walk(seed=4)
     s = local_level_smooth(y, se)
     assert s.level_se.iloc[30] < 0.9 * s.level_se.iloc[-1]
+
+
+def test_stage1_house_cov_for_combined_effects():
+    # the age curve needs cov(age, age2): cov covers the house terms, is symmetric, and its diagonal is the
+    # clustered variance, which the reported SE never undercuts
+    df, _, _ = stage1_sales(seed=9)
+    fit = fit_stage1(df)
+    assert list(fit.cov.index) == list(fit.coef.index) == list(fit.cov.columns)
+    assert np.allclose(fit.cov, fit.cov.T)
+    assert (np.sqrt(np.diag(fit.cov)) <= fit.se.to_numpy() + 1e-12).all()
+    assert fit.cov.loc["age", "age2"] != 0
+    assert fit_stage1(df, blocks={"location"}).cov.empty

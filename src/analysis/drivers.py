@@ -33,6 +33,7 @@ class Stage1Fit:
     time_se: pd.Series
     zip_effects: pd.DataFrame | None  # zip_code, effect (sales-weighted mean 0), se, n; None without "location"
     resid: pd.Series
+    cov: pd.DataFrame               # house terms' covariance (zip-clustered; HC1 with one zip), for combined effects
 
 
 def _time_dummies(df: pd.DataFrame, time: str) -> tuple[pd.DataFrame, list]:
@@ -80,8 +81,9 @@ def fit_stage1(df: pd.DataFrame, blocks=BLOCKS, time: str = "month") -> Stage1Fi
         resid = ya - Xa @ beta
         hc1, cr1 = _robust_cov(Xa, resid, zips, n_absorbed)
         var = np.diag(hc1) if cr1 is None else np.maximum(np.diag(cr1), np.diag(hc1))
+        cov_all = hc1 if cr1 is None else cr1
     else:
-        beta, resid, var = np.array([]), ya, np.array([])
+        beta, resid, var, cov_all = np.array([]), ya, np.array([]), np.zeros((0, 0))
     b, se = pd.Series(beta, index=Xd.columns), pd.Series(np.sqrt(var), index=Xd.columns)
     r2 = 1 - np.sum(resid ** 2) / np.sum((y - y.mean()) ** 2)
 
@@ -103,8 +105,9 @@ def fit_stage1(df: pd.DataFrame, blocks=BLOCKS, time: str = "month") -> Stage1Fi
         g["se"] = (g.sd / np.sqrt(g.n)).where((g.n >= 2) & (g.sd > 0))
         zip_effects = g.rename_axis("zip_code").reset_index()[["zip_code", "effect", "se", "n"]]
 
+    cov = pd.DataFrame(cov_all, index=Xd.columns, columns=Xd.columns).loc[kept_house, kept_house]
     return Stage1Fit(blocks, float(r2), len(df), b[kept_house], se[kept_house], time_effects, time_se,
-                     zip_effects, pd.Series(resid, index=df.index))
+                     zip_effects, pd.Series(resid, index=df.index), cov)
 
 
 def block_r2(df: pd.DataFrame, time: str = "month") -> dict[frozenset[str], float]:
