@@ -152,7 +152,8 @@ def hedonic_sample(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
                s.attr_trust, s.county_fips_final AS county_fips, r.pdc_name, r.region,
                s.zip_code, s.property_type, ln(s.sale_price) AS log_price, ln(p.square_footage) AS log_sqft,
                CASE WHEN p.lot_size > 0 THEN ln(p.lot_size) END AS log_lot, p.bedrooms, p.bathrooms,
-               least(greatest(year(s.sale_date) - p.year_built, 0), 150) AS age
+               least(greatest(year(s.sale_date) - p.year_built, 0), 150) AS age,
+               p.latitude, p.longitude, p.formatted_address
         FROM clean.sales s
         JOIN clean.properties p ON p.id = s.property_id
         LEFT JOIN main.county_region r ON r.county_fips = s.county_fips_final

@@ -182,6 +182,7 @@ SALES = pa.schema([
 PROPERTIES = pa.schema([
     ("id", pa.string()), ("flag_sqft_implausible", pa.bool_()), ("square_footage", pa.int64()),
     ("lot_size", pa.int64()), ("bedrooms", pa.int64()), ("bathrooms", pa.float64()), ("year_built", pa.int64()),
+    ("latitude", pa.float64()), ("longitude", pa.float64()), ("formatted_address", pa.string()),
 ])
 
 
@@ -194,10 +195,13 @@ def test_hedonic_sample_has_month_and_trust(con):
     ])
     clean_table(con, "properties", PROPERTIES, [
         {"id": "a", "flag_sqft_implausible": False, "square_footage": 1500, "lot_size": 5000, "bedrooms": 3,
-         "bathrooms": 2.0, "year_built": 1990},
+         "bathrooms": 2.0, "year_built": 1990, "latitude": 38.88, "longitude": -77.1,
+         "formatted_address": "1 Test St, Arlington, VA 22201"},
     ])
     s = hedonic_sample(con)
     assert pd.Timestamp(s.loc[0, "sale_month"]) == pd.Timestamp(2022, 7, 1) and s.loc[0, "attr_trust"] == "confirmed"
+    assert (s.loc[0, "latitude"], s.loc[0, "longitude"]) == (38.88, -77.1)
+    assert s.loc[0, "formatted_address"] == "1 Test St, Arlington, VA 22201"
 
 
 # Neighborhood features ----------------------------------------------------------------------------
