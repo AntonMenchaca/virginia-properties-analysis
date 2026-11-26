@@ -5,7 +5,8 @@ import pytest
 from src.analysis.drivers import fit_stage1
 from src.analysis.model import (
     CATEGORICALS, INDEX_COLUMNS, Baseline, crossfit_index, fit_baseline, fit_lgbm, forecast_index, index_lookup,
-    lgbm_features, metrics, paired_bootstrap, pdc_index, predict_baseline, price_bands, target, zip_effect_for,
+    MIN_CELL, PII_COLUMNS, aggregate_errors, check_no_pii, lgbm_features, metrics, paired_bootstrap, pdc_index,
+    predict_baseline, price_bands, shap_by_area, shap_curves, target, write_export, zip_effect_for,
 )
 
 MONTHS = pd.date_range("2020-01-01", "2024-12-01", freq="MS")
@@ -267,3 +268,53 @@ def test_price_bands_use_training_edges():
     # a test year priced entirely above training stays in the top band (test-year quantiles would spread it)
     high = price_bands(train, pd.Series(np.log(np.linspace(600_000, 900_000, 50))))
     assert set(high) == {"Q5 (highest)"}
+
+
+
+# Exports and the PII guard -----------------------------------------------------------------------
+
+def test_check_no_pii_rejects_names():
+    with pytest.raises(ValueError, match="Owner_Name"):
+        check_no_pii(pd.DataFrame({"zip_code": ["22201"], "Owner_Name": ["X"]}))
+    check_no_pii(pd.DataFrame({"formatted_address": ["1 Test St"], "latitude": [38.9]}))  # not PII here
+    assert "mls_number" in PII_COLUMNS
+
+
+def test_aggregate_errors_values_and_low_n():
+    r_big = np.tile([0.1, -0.1, 0.2], 4)            # 12 sales
+    r_small = np.array([0.3, -0.3, 0.0])             # 3 sales
+    pred = pd.DataFrame({"zip_code": ["a"] * 12 + ["b"] * 3, "actual": 12.0,
+                         "predicted": 12.0 + np.r_[r_big, r_small]})
+    out = aggregate_errors(pred, ["zip_code"]).set_index("zip_code")
+    assert out.loc["a", "n"] == 12 and out.loc["a", "rmse"] == pytest.approx(np.sqrt(np.mean(r_big ** 2)))
+    assert out.loc["a", "mean_residual"] == pytest.approx(r_big.mean())
+    assert out.loc["b", "mdape"] == pytest.approx(np.median(np.abs(np.expm1(r_small))))
+    assert (not out.loc["a", "low_n"]) and out.loc["b", "low_n"] and MIN_CELL == 10
+
+
+def test_low_n_boundary_is_strict():
+    pred = pd.DataFrame({"zip_code": ["a"] * MIN_CELL, "actual": 1.0, "predicted": 1.0})
+    assert not aggregate_errors(pred, ["zip_code"]).low_n.iloc[0]   # exactly MIN_CELL sales is enough
+
+
+def test_shap_by_area_and_curves():
+    shap_vals = pd.DataFrame({"size": [0.1, 0.3, -0.2, 0.0], "age": [-0.1, -0.1, 0.2, 0.2]})
+    area = pd.Series(["x", "x", "y", "y"])
+    by = shap_by_area(shap_vals, area).set_index(["feature", "area"])
+    assert by.loc[("size", "x"), "mean_shap"] == pytest.approx(0.2)
+    assert by.loc[("age", "y"), "mean_abs_shap"] == pytest.approx(0.2) and by.loc[("age", "y"), "n"] == 2
+    assert by.loc[("size", "y"), "mean_shap"] == pytest.approx(-0.1) and by.loc[("size", "y"), "mean_abs_shap"] == pytest.approx(0.1)
+    values = pd.DataFrame({"size": np.linspace(6, 9, 200), "age": np.linspace(0, 100, 200)})
+    sv = pd.DataFrame({"size": values["size"] - 7.5, "age": -values["age"] / 100})
+    curves = shap_curves(values, sv, pd.Series(["R"] * 200), n_bins=10)
+    size = curves[curves.feature == "size"]
+    assert size.n.sum() == 200 and size.bin_mid.is_monotonic_increasing
+    assert size.mean_shap.is_monotonic_increasing and {"low_n"} <= set(curves.columns)
+
+
+def test_write_export_refuses_pii(tmp_path):
+    with pytest.raises(ValueError):
+        write_export(pd.DataFrame({"email": ["a@b.c"]}), "bad", tmp_path)
+    assert not (tmp_path / "bad.parquet").exists()
+    path = write_export(pd.DataFrame({"zip_code": ["22201"], "rmse": [0.2]}), "ok", tmp_path)
+    assert path == tmp_path / "ok.parquet" and pd.read_parquet(path).rmse.iloc[0] == 0.2

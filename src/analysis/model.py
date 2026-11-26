@@ -8,6 +8,7 @@ added back for the test year:
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -235,3 +236,70 @@ def price_bands(train_log_price: pd.Series, log_price: pd.Series) -> pd.Categori
     """Price quintiles with edges from the training years, so the bands are fixed before testing."""
     edges = np.quantile(np.asarray(train_log_price, float), [0.2, 0.4, 0.6, 0.8])
     return pd.cut(np.asarray(log_price, float), [-np.inf, *edges, np.inf], labels=BAND_LABELS)
+
+
+
+# Exports for the interactive page ---------------------------------------------------------------
+
+# Personal data the cleaning layer scrubs (owner names and mailing addresses, agent / office / builder details).
+# Addresses and coordinates of the homes themselves aren't personal data here.
+PII_COLUMNS = frozenset({"owner_names", "owner_name", "mailing_address", "owner_mailing_address", "listing_agent",
+                         "listing_office", "agent_name", "agent_email", "agent_phone", "office_name", "builder_name",
+                         "mls_number", "email", "phone"})
+MIN_CELL = 10  # fewer test sales than this: the cell is kept but flagged, since its errors are noisy
+
+
+def check_no_pii(df: pd.DataFrame) -> None:
+    """Raises ValueError naming any column that would carry personal data."""
+    bad = [c for c in df.columns if str(c).lower() in PII_COLUMNS]
+    if bad:
+        raise ValueError(f"personal data columns in an export: {bad}")
+
+
+def aggregate_errors(pred: pd.DataFrame, by: list[str]) -> pd.DataFrame:
+    """Errors per group: n, mean residual (predicted - actual, log), RMSE, median absolute % error, and low_n
+    (fewer than MIN_CELL sales)."""
+    r = pred.predicted - pred.actual
+    keys = [pred[c] for c in by]
+    g = r.groupby(keys, observed=True)
+    out = pd.DataFrame({"n": g.size(), "mean_residual": g.mean(),
+                        "rmse": np.sqrt((r ** 2).groupby(keys, observed=True).mean()),
+                        "mdape": np.abs(np.expm1(r)).groupby(keys, observed=True).median()}).reset_index()
+    return out.assign(low_n=out.n < MIN_CELL)
+
+
+def shap_by_area(shap_values: pd.DataFrame, area: pd.Series) -> pd.DataFrame:
+    """Mean SHAP value and mean |SHAP| of each feature per area, long format."""
+    a = np.asarray(area)
+    long = shap_values.set_axis(range(len(shap_values))).assign(area=a).melt("area", var_name="feature", value_name="v")
+    g = long.groupby(["feature", "area"]).v
+    out = pd.DataFrame({"mean_shap": g.mean(), "mean_abs_shap": long.v.abs().groupby(
+        [long.feature, long.area]).mean(), "n": g.size()}).reset_index()
+    return out.assign(low_n=out.n < MIN_CELL)
+
+
+def shap_curves(feature_values: pd.DataFrame, shap_values: pd.DataFrame, group: pd.Series,
+                n_bins: int = 20) -> pd.DataFrame:
+    """Binned dependence curves: for each feature and group, the mean SHAP value in each quantile bin of the
+    feature (bins from the feature's quantiles over all rows), with the bin's midpoint and count."""
+    g = np.asarray(group)
+    rows = []
+    for f in shap_values.columns:
+        x = feature_values[f].to_numpy(float)
+        edges = np.unique(np.nanquantile(x, np.linspace(0, 1, n_bins + 1)))
+        b = np.clip(np.searchsorted(edges, x, side="right") - 1, 0, len(edges) - 2)
+        d = pd.DataFrame({"group": g, "bin": b, "x": x, "s": shap_values[f].to_numpy(float)}).dropna()
+        agg = d.groupby(["group", "bin"]).agg(bin_mid=("x", "median"), mean_shap=("s", "mean"), n=("s", "size"))
+        rows.append(agg.reset_index().assign(feature=f))
+    out = pd.concat(rows, ignore_index=True)[["feature", "group", "bin", "bin_mid", "mean_shap", "n"]]
+    return out.assign(low_n=out.n < MIN_CELL)
+
+
+def write_export(df: pd.DataFrame, name: str, folder: Path) -> Path:
+    """Write one export table as Parquet, after checking it carries no personal data."""
+    check_no_pii(df)
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.parquet"
+    df.to_parquet(path, index=False)
+    return path
