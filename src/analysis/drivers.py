@@ -13,6 +13,7 @@ from math import factorial
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import brentq
 
 from src.analysis.eda import _vars
 from src.analysis.prices import _design, _robust_cov
@@ -222,3 +223,108 @@ def project(X: pd.DataFrame, pca: PCAResult) -> pd.DataFrame:
     """Component scores for any rows with the same features (e.g. counties, on a fit to zips)."""
     Z = (X[pca.mean.index] - pca.mean) / pca.sd
     return Z @ pca.weights
+
+
+# Weighted least squares, and stage 2: zip effects on neighborhood components ----------------------
+
+@dataclass
+class WLSFit:
+    coef: pd.Series
+    se: pd.Series     # clustered (CR1) when clusters are given, never below HC1
+    resid: pd.Series  # y minus the fit, unweighted
+    r2: float         # weighted
+    n: int
+
+
+def wls(y: pd.Series, X: pd.DataFrame, w: pd.Series, clusters: pd.Series | None = None) -> WLSFit:
+    """Weighted least squares (X carries its own constant). Robust SEs from the square-root-weighted model."""
+    ya, Xa, wa = np.asarray(y, float), X.to_numpy(float), np.asarray(w, float)
+    sw = np.sqrt(wa)
+    beta, *_ = np.linalg.lstsq(Xa * sw[:, None], ya * sw, rcond=None)
+    resid = ya - Xa @ beta
+    groups = np.arange(len(ya)) if clusters is None else np.asarray(clusters)
+    hc1, cr1 = _robust_cov(Xa * sw[:, None], resid * sw, groups, 0)
+    var = np.diag(hc1) if clusters is None or cr1 is None else np.maximum(np.diag(cr1), np.diag(hc1))
+    centre = np.average(ya, weights=wa)
+    r2 = 1 - np.sum(wa * resid ** 2) / np.sum(wa * (ya - centre) ** 2)
+    index = y.index if isinstance(y, pd.Series) else None
+    return WLSFit(pd.Series(beta, index=X.columns), pd.Series(np.sqrt(var), index=X.columns),
+                  pd.Series(resid, index=index), float(r2), len(ya))
+
+
+def residual_tau(y, se, X: pd.DataFrame) -> float:
+    """How much the units truly differ beyond what X explains and beyond the noise in each estimate
+    (Paule-Mandel with covariates): the tau at which sum(w * r^2) equals the residual degrees of freedom, with
+    w = 1 / (se^2 + tau^2) and r the weighted fit's residuals at that tau. 0 when noise explains the scatter."""
+    ya, s2, Xa = np.asarray(y, float), np.asarray(se, float) ** 2, X.to_numpy(float)
+    dof = len(ya) - Xa.shape[1]
+
+    def excess(t2: float) -> float:
+        w = 1 / (s2 + t2)
+        sw = np.sqrt(w)
+        beta, *_ = np.linalg.lstsq(Xa * sw[:, None], ya * sw, rcond=None)
+        return float(np.sum(w * (ya - Xa @ beta) ** 2)) - dof
+
+    if dof <= 0 or excess(0.0) <= 0:
+        return 0.0
+    hi = float(np.var(ya))
+    while excess(hi) > 0:
+        hi *= 2
+    return float(np.sqrt(brentq(excess, 0.0, hi)))
+
+
+@dataclass
+class Stage2Fit:
+    fit: WLSFit
+    tau: float          # true spread of zip effects beyond the components and groups
+    n_dropped: int      # zips left out: no SE (one sale, no spread) or a missing component
+    components: list[str]
+    group: str | None
+
+
+def _stage2_design(d: pd.DataFrame, components: list[str], group: str | None) -> pd.DataFrame:
+    parts = [pd.DataFrame({"const": 1.0}, index=d.index), d[components]]
+    if group:
+        parts.append(pd.get_dummies(d[group], prefix=group, drop_first=True, dtype=float))
+    return pd.concat(parts, axis=1)
+
+
+def _stage2_rows(zips: pd.DataFrame, components: list[str]) -> pd.DataFrame:
+    return zips.dropna(subset=["effect", "se", *components])
+
+
+def fit_stage2(zips: pd.DataFrame, components: list[str], group: str | None = "pdc_name",
+               cluster: str | None = "county_fips") -> Stage2Fit:
+    """Zip effects (from stage 1) on neighborhood components plus group effects (PDC by default), weighted by
+    1 / (se^2 + tau^2): a noisy zip counts for less, but no zip counts for more than the true spread allows.
+    SEs are clustered by `cluster` (neighbouring zips share local conditions)."""
+    d = _stage2_rows(zips, components)
+    X = _stage2_design(d, components, group)
+    tau = residual_tau(d.effect, d.se, X)
+    fit = wls(d.effect, X, 1 / (d.se ** 2 + tau ** 2), d[cluster] if cluster else None)
+    return Stage2Fit(fit, tau, len(zips) - len(d), list(components), group)
+
+
+LOCATION_WEIGHTS = ("sales", "precision")
+
+
+def location_split(zips: pd.DataFrame, components: list[str], group: str = "pdc_name",
+                   weight: str = "sales") -> pd.DataFrame:
+    """Splits the spread of zip effects into "neighborhood" (the components), "group" (e.g. the PDC) by Shapley
+    values, plus "local": what neither explains (1 - R² of both). Rows sum to 1. weight "sales" weights each zip
+    by its sales, so the split describes sales' location effects; "precision" uses stage 2's weights."""
+    if weight not in LOCATION_WEIGHTS:
+        raise ValueError(f"weight must be one of {LOCATION_WEIGHTS}")
+    d = _stage2_rows(zips, components)
+    if weight == "sales":
+        w = d.n.astype(float)
+    else:
+        w = 1 / (d.se ** 2 + fit_stage2(zips, components, group, cluster=None).tau ** 2)
+    designs = {frozenset(): None, frozenset({"neighborhood"}): _stage2_design(d, components, None),
+               frozenset({"group"}): _stage2_design(d, [], group),
+               frozenset({"neighborhood", "group"}): _stage2_design(d, components, group)}
+    r2 = {k: (wls(d.effect, X, w).r2 if X is not None else 0.0) for k, X in designs.items()}
+    out = shapley_shares(r2)
+    local = 1 - r2[frozenset({"neighborhood", "group"})]
+    out.loc["local"] = {"shapley": local, "own": local, "shared": 0.0}
+    return out

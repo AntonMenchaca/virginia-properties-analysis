@@ -9,8 +9,8 @@ import pytest
 import duckdb
 
 from src.analysis.drivers import (
-    BLOCKS, NEIGHBORHOOD_FEATURES, PRICE_VARIABLES, block_r2, fill_missing, fit_pca, fit_stage1, project,
-    shapley_shares, varimax,
+    BLOCKS, NEIGHBORHOOD_FEATURES, PRICE_VARIABLES, block_r2, fill_missing, fit_pca, fit_stage1, fit_stage2,
+    location_split, project, residual_tau, shapley_shares, varimax, wls,
 )
 from src.analysis.eda import ACS_FEATURES, acs_features
 from src.analysis.prices import _design, _robust_cov, hedonic_sample
@@ -317,3 +317,151 @@ def test_pca_rotated_components_ordered_by_variance():
         X = pd.DataFrame(F @ W.T + rng.normal(0, 0.4, (500, p)), columns=[f"x{i}" for i in range(p)])
         e = fit_pca(X, int(k), rotate=True).explained
         assert np.all(np.diff(e) <= 1e-12), seed
+
+
+
+# Weighted fits and stage 2 ------------------------------------------------------------------------
+
+def test_wls_matches_ols_with_equal_weights():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"const": 1.0, "x": rng.normal(size=200)})
+    y = pd.Series(1 + 2 * X.x + rng.normal(0, 0.5, 200))
+    f = wls(y, X, pd.Series(np.ones(200)))
+    beta, *_ = np.linalg.lstsq(X.to_numpy(), y.to_numpy(), rcond=None)
+    assert f.coef.to_numpy() == pytest.approx(beta) and f.n == 200
+    assert f.r2 == pytest.approx(1 - np.sum(f.resid ** 2) / np.sum((y - y.mean()) ** 2))
+
+
+def test_wls_weights_change_the_fit():
+    # two groups with different lines; heavy weight on group b pulls the fit to b's line
+    X = pd.DataFrame({"const": 1.0, "x": np.tile([0.0, 1.0], 50)})
+    y = pd.Series(np.where(np.arange(100) < 50, 1 + X.x, 3 + 3 * X.x))
+    w = pd.Series(np.where(np.arange(100) < 50, 1e-6, 1.0))
+    assert wls(y, X, w).coef["x"] == pytest.approx(3.0, abs=1e-3)
+
+
+def test_wls_cluster_se_not_below_hc1():
+    rng = np.random.default_rng(1)
+    X = pd.DataFrame({"const": 1.0, "x": rng.normal(size=300)})
+    y = pd.Series(1 + 0.5 * X.x + rng.normal(0, 1, 300))
+    w = pd.Series(rng.uniform(0.5, 2, 300))
+    clusters = pd.Series(np.repeat(np.arange(30), 10))
+    f = wls(y, X, w, clusters)
+    sw = np.sqrt(w.to_numpy())
+    hc1, _ = _robust_cov(X.to_numpy() * sw[:, None], f.resid.to_numpy() * sw, clusters.to_numpy(), 0)
+    assert (f.se.to_numpy() >= np.sqrt(np.diag(hc1)) - 1e-12).all()
+
+
+def meta_data(n: int, tau: float, seed: int, noise_scale: float = 1.0) -> tuple[pd.Series, pd.Series, pd.DataFrame]:
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=n)
+    se = rng.uniform(0.02, 0.2, n)
+    y = 1 + 2 * x + rng.normal(0, tau, n) + rng.normal(0, 1, n) * se * noise_scale if tau else \
+        1 + 2 * x + rng.normal(0, 1, n) * se * noise_scale
+    return pd.Series(y), pd.Series(se), pd.DataFrame({"const": 1.0, "x": x})
+
+
+def test_residual_tau_recovers_known_spread():
+    y, se, X = meta_data(800, 0.1, seed=2)
+    assert residual_tau(y, se, X) == pytest.approx(0.1, rel=0.15)
+
+
+def test_residual_tau_zero_when_noise_explains_scatter():
+    y, se, X = meta_data(800, 0.0, seed=3, noise_scale=0.5)  # scatter smaller than the stated SEs
+    assert residual_tau(y, se, X) == 0.0
+
+
+def zip_table(n_zips: int = 600, n_pdcs: int = 20, seed: int = 0, tau: float = 0.05) -> pd.DataFrame:
+    """Zips whose effect is 0.2 * PC1 + 0 * PC2 + a PDC effect + true spread tau + estimation noise se."""
+    rng = np.random.default_rng(seed)
+    pdc = rng.integers(0, n_pdcs, n_zips)
+    pdc_effect = rng.normal(0, 0.1, n_pdcs)
+    se = rng.uniform(0.01, 0.1, n_zips)
+    pc1, pc2 = rng.normal(size=n_zips), rng.normal(size=n_zips)
+    effect = 0.2 * pc1 + pdc_effect[pdc] + rng.normal(0, tau, n_zips) + rng.normal(0, 1, n_zips) * se
+    return pd.DataFrame({"zip_code": [f"2{i:04d}" for i in range(n_zips)], "effect": effect, "se": se,
+                         "n": np.round(0.5 / se ** 2).astype(int), "pdc_name": [f"P{p}" for p in pdc],
+                         "county_fips": [f"51{p:02d}{rng.integers(0, 3)}" for p in pdc], "PC1": pc1, "PC2": pc2})
+
+
+def test_stage2_recovers_component_effect():
+    f = fit_stage2(zip_table(), ["PC1", "PC2"])
+    assert f.fit.coef["PC1"] == pytest.approx(0.2, abs=0.02) and abs(f.fit.coef["PC2"]) < 3 * f.fit.se["PC2"]
+    assert f.tau == pytest.approx(0.05, rel=0.3) and f.n_dropped == 0 and f.fit.n == 600
+    assert not any(c.startswith("P") and c not in ("PC1", "PC2") for c in fit_stage2(zip_table(), ["PC1"], group=None).fit.coef.index)
+
+
+def test_stage2_drops_zips_without_se():
+    z = zip_table()
+    z.loc[[0, 1], "se"] = np.nan
+    z.loc[2, "PC1"] = np.nan
+    f = fit_stage2(z, ["PC1"])
+    assert f.n_dropped == 3 and f.fit.n == 597 and np.isfinite(f.fit.coef).all()
+
+
+def test_location_split_sums_to_one():
+    for weight in ("sales", "precision"):
+        s = location_split(zip_table(), ["PC1"], weight=weight)
+        assert set(s.index) == {"neighborhood", "group", "local"}
+        assert s.shapley.sum() == pytest.approx(1.0)
+        assert s.loc["neighborhood", "shapley"] > 0.3  # PC1 carries most of the spread here
+    with pytest.raises(ValueError):
+        location_split(zip_table(), ["PC1"], weight="area")
+
+
+def test_wls_r2_is_weighted():
+    # group a lies exactly on a line, group b is noise; with b weighted ~0 the fit explains everything
+    rng = np.random.default_rng(4)
+    x = rng.normal(size=200)
+    noisy = np.arange(200) >= 100
+    y = pd.Series(np.where(noisy, rng.normal(0, 5, 200), 1 + 2 * x))
+    X = pd.DataFrame({"const": 1.0, "x": x})
+    assert wls(y, X, pd.Series(np.where(noisy, 1e-9, 1.0))).r2 == pytest.approx(1.0, abs=1e-6)
+    assert wls(y, X, pd.Series(np.ones(200))).r2 < 0.5
+
+
+def test_residual_tau_uses_each_estimates_own_se():
+    # very uneven SEs: an equation that ignored them would misstate the spread badly
+    rng = np.random.default_rng(5)
+    n = 3000
+    x, se = rng.normal(size=n), rng.uniform(0.01, 0.5, n)
+    y = pd.Series(1 + 2 * x + rng.normal(0, 0.1, n) + rng.normal(0, 1, n) * se)
+    assert residual_tau(y, pd.Series(se), pd.DataFrame({"const": 1.0, "x": x})) == pytest.approx(0.1, rel=0.2)
+
+
+def test_residual_tau_counts_parameters():
+    # 150 groups of 3: a third of the degrees of freedom go to group effects, and must not be counted as spread
+    rng = np.random.default_rng(6)
+    g = np.repeat(np.arange(150), 3)
+    se = rng.uniform(0.01, 0.03, len(g))
+    y = pd.Series(rng.normal(0, 1, 150)[g] + rng.normal(0, 0.1, len(g)) + rng.normal(0, 1, len(g)) * se)
+    X = pd.get_dummies(pd.Series(g), prefix="g", dtype=float)
+    assert residual_tau(y, pd.Series(se), X) == pytest.approx(0.1, rel=0.15)
+
+
+def test_stage2_weights_include_tau():
+    z = zip_table(tau=0.08)
+    f = fit_stage2(z, ["PC1"])
+    X = pd.concat([pd.DataFrame({"const": 1.0}, index=z.index), z[["PC1"]],
+                   pd.get_dummies(z.pdc_name, prefix="pdc_name", drop_first=True, dtype=float)], axis=1)
+    expected = wls(z.effect, X, 1 / (z.se ** 2 + f.tau ** 2), z.county_fips)
+    assert f.tau > 0.05
+    pd.testing.assert_series_equal(f.fit.coef, expected.coef)
+
+
+def test_location_split_sales_weights_use_sales():
+    # equal sales everywhere: the sales-weighted split equals the unweighted one, whatever the SEs
+    z = zip_table().assign(n=100)
+    s = location_split(z, ["PC1"], weight="sales")
+    y = z.effect.to_numpy()
+
+    def r2(cols):
+        X = np.column_stack([np.ones(len(z)), *cols])
+        b, *_ = np.linalg.lstsq(X, y, rcond=None)
+        return 1 - np.sum((y - X @ b) ** 2) / np.sum((y - y.mean()) ** 2)
+
+    dummies = list(pd.get_dummies(z.pdc_name, drop_first=True, dtype=float).to_numpy().T)
+    both = r2([z.PC1.to_numpy(), *dummies])
+    assert s.loc["local", "shapley"] == pytest.approx(1 - both)
+    hood = 0.5 * (r2([z.PC1.to_numpy()]) + both - r2(dummies))
+    assert s.loc["neighborhood", "shapley"] == pytest.approx(hood)
