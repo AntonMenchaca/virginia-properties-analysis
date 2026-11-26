@@ -231,6 +231,39 @@ year-by-year path, tests whether counties moved apart over time with an SVD chec
 sampling noise (no shared pattern of 10% or more), compares the results with FHFA and Zillow, and ends with a summary of what
 Phase 6 settled.
 
+### 9. What drives prices
+
+`notebooks/07_drivers.ipynb` asks how much of a sale price comes from the house and how much from where
+it is, which neighborhood traits explain "where", and which 2015–2019 county traits went with faster
+2020–2024 growth. It reads the `clean` schema read-only, needs the county and ZCTA boundaries from
+`src.build.download_counties` and the FHFA file from `src.build.download_benchmarks`, writes its figures to
+`figures/07_drivers/` (gitignored), and has its outputs cleared before committing. The estimation code is
+in `src/analysis/drivers.py`, which the tests cover.
+
+How it works:
+- **Population:** the same sales as the hedonic index in section 8 (price outliers and contradicted
+  attributes left out), single-family homes and then all types. Market sales with no square footage are
+  outside the model.
+- **Stage 1, one row per sale** (`drivers.fit_stage1`): log price on the house's features, zip effects and
+  sale-month effects. Its explained variance is split between house, location and month by Shapley values
+  (`drivers.block_r2`, `drivers.shapley_shares`), which average each block's added R² over every order the
+  blocks could enter, and report each block's own and shared parts.
+- **Neighborhood traits:** 12 ACS features per zip (income, education, work, age, tenure, density, housing
+  stock, commuting; no price or rent variables), combined into three varimax-rotated principal components
+  (`drivers.fit_pca`): detached and owner-occupied, affluence, and newer housing with long commutes.
+- **Stage 2, one row per zip** (`drivers.fit_stage2`): each zip's effect from stage 1 on the three
+  components and its PDC, weighted by 1 / (SE² + τ²) with τ the true spread between zips, and standard
+  errors clustered by county. `drivers.location_split` splits location's share into traits, PDC and local.
+- **Growth regression** (`drivers.meta_regression`): each county's own 2020–2024 growth estimate from
+  section 8 (not its shrunk figure) on 2015–2019 traits, weighted by its precision, with standard errors
+  clustered by PDC.
+
+The notebook also refits on sales with confirmed attributes only and with county instead of PDC effects,
+checks the three PDCs with the largest hedonic corrections against flexible age and size effects
+(`drivers.flexible_growth`) and FHFA, smooths the monthly index with a local-level model
+(`drivers.local_level_smooth`), and ends with a summary of what Phase 7 settled and what the price model
+has to handle.
+
 ## Layout
 
 ```
