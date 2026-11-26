@@ -318,3 +318,10 @@ def write_export(df: pd.DataFrame, name: str, folder: Path) -> Path:
     path = folder / f"{name}.parquet"
     df.to_parquet(path, index=False)
     return path
+
+
+def lgbm_contributions(booster, X: pd.DataFrame) -> pd.DataFrame:
+    """SHAP values (TreeSHAP, computed inside LightGBM) for each row: one column per input plus "base", the
+    average prediction; each row adds up to its prediction."""
+    contrib = booster.predict(X, pred_contrib=True)
+    return pd.DataFrame(contrib, columns=[*X.columns, "base"], index=X.index)

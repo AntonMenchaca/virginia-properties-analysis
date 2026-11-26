@@ -5,7 +5,7 @@ import pytest
 from src.analysis.drivers import fit_stage1
 from src.analysis.model import (
     CATEGORICALS, INDEX_COLUMNS, Baseline, crossfit_index, fit_baseline, fit_lgbm, forecast_index, index_lookup,
-    MIN_CELL, PII_COLUMNS, aggregate_errors, check_no_pii, flag_training_outliers, lgbm_features, metrics, paired_bootstrap, pdc_index,
+    MIN_CELL, PII_COLUMNS, aggregate_errors, check_no_pii, flag_training_outliers, lgbm_contributions, lgbm_features, metrics, paired_bootstrap, pdc_index,
     predict_baseline, price_bands, shap_by_area, shap_curves, target, write_export, zip_effect_for,
 )
 
@@ -353,3 +353,15 @@ def test_crossfit_index_ignores_row_order():
     a = crossfit_index(train, test, min_sales=500)
     b = crossfit_index(train, test.sample(frac=1, random_state=3), min_sales=500)
     pd.testing.assert_series_equal(a, b.reindex(a.index))
+
+
+
+def test_lgbm_contributions_add_up_to_predictions():
+    sales, hood = lgbm_sales(n=1500, seed=9)
+    y = pd.Series(np.where(sales.latitude > 38, 0.5, 0.0) + 0.3 * sales.log_sqft, index=sales.index)
+    X, _ = lgbm_features(sales, hood)
+    booster = fit_lgbm(X, y, {"learning_rate": 0.1, "num_leaves": 15}, num_boost_round=50)
+    c = lgbm_contributions(booster, X)
+    assert list(c.columns) == [*X.columns, "base"] and c.index.equals(X.index)
+    assert np.allclose(c.sum(axis=1), booster.predict(X))
+    assert c.latitude.abs().mean() > c.bedrooms.abs().mean()   # the step lives in latitude
