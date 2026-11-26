@@ -34,6 +34,7 @@ class Stage1Fit:
     zip_effects: pd.DataFrame | None  # zip_code, effect (sales-weighted mean 0), se, n; None without "location"
     resid: pd.Series
     cov: pd.DataFrame               # house terms' covariance (zip-clustered; HC1 with one zip), for combined effects
+    effect_centre: float = np.nan   # the constant the zip effects were centred on (house + centre + effect = level)
 
 
 def _time_dummies(df: pd.DataFrame, time: str) -> tuple[pd.DataFrame, list]:
@@ -94,20 +95,21 @@ def fit_stage1(df: pd.DataFrame, blocks=BLOCKS, time: str = "month") -> Stage1Fi
         time_effects = pd.Series([0.0] + [b.get(c, np.nan) for c in names[1:]], index=periods)
         time_se = pd.Series([0.0] + [se.get(c, np.nan) for c in names[1:]], index=periods)
 
-    zip_effects = None
+    zip_effects, centre = None, np.nan
     if "location" in blocks:
         fitted = X[b.index].to_numpy(float) @ beta if len(b) else 0.0
         u = pd.Series(y.to_numpy() - fitted, index=df.index)
         r = pd.Series(resid, index=df.index)
         g = pd.DataFrame({"effect": u.groupby(zips).mean(), "n": u.groupby(zips).size(),
                           "sd": r.groupby(zips).std(ddof=1)})
-        g["effect"] -= np.average(g.effect, weights=g.n)
+        centre = float(np.average(g.effect, weights=g.n))
+        g["effect"] -= centre
         g["se"] = (g.sd / np.sqrt(g.n)).where((g.n >= 2) & (g.sd > 0))
         zip_effects = g.rename_axis("zip_code").reset_index()[["zip_code", "effect", "se", "n"]]
 
     cov = pd.DataFrame(cov_all, index=Xd.columns, columns=Xd.columns).loc[kept_house, kept_house]
     return Stage1Fit(blocks, float(r2), len(df), b[kept_house], se[kept_house], time_effects, time_se,
-                     zip_effects, pd.Series(resid, index=df.index), cov)
+                     zip_effects, pd.Series(resid, index=df.index), cov, centre)
 
 
 def block_r2(df: pd.DataFrame, time: str = "month") -> dict[frozenset[str], float]:

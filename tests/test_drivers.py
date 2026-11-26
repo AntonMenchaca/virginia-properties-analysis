@@ -647,3 +647,14 @@ def test_stage1_house_cov_for_combined_effects():
     assert (np.sqrt(np.diag(fit.cov)) <= fit.se.to_numpy() + 1e-12).all()
     assert fit.cov.loc["age", "age2"] != 0
     assert fit_stage1(df, blocks={"location"}).cov.empty
+
+
+def test_stage1_effect_centre_restores_zip_levels():
+    # predictions need the constant the zip effects were centred on: house part + centre + effect = zip mean
+    df, _, _ = stage1_sales(seed=10)
+    fit = fit_stage1(df, blocks={"house", "location"})
+    X = _design(df, "features").drop(columns="const")[fit.coef.index]
+    u = df.log_price - X.to_numpy() @ fit.coef.to_numpy()
+    z = fit.zip_effects.set_index("zip_code")
+    assert np.allclose(z.effect + fit.effect_centre, u.groupby(df.zip_code).mean()[z.index])
+    assert np.isnan(fit_stage1(df, blocks={"house", "time"}).effect_centre)

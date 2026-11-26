@@ -7,10 +7,13 @@ added back for the test year:
 - forecast: only what was known at the end of the training years (the last level, or its recent drift).
 """
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 
-from src.analysis.drivers import fit_stage1, local_level_smooth
+from src.analysis.drivers import Stage2Fit, fit_stage1, fit_stage2, local_level_smooth
+from src.analysis.prices import _design
 
 INDEX_COLUMNS = ["pdc_name", "sale_month", "level", "level_se", "source"]
 FORECAST_RULES = ("level", "drift")
@@ -92,3 +95,72 @@ def forecast_index(index: pd.DataFrame, months: list, rule: str) -> pd.DataFrame
         parts.append(pd.DataFrame({"pdc_name": pdc, "sale_month": months, "level": last + slope * ahead,
                                    "level_se": np.nan, "source": lv.source.iloc[-1]}))
     return pd.concat(parts, ignore_index=True)[INDEX_COLUMNS]
+
+
+
+# Model 1: the regression baseline (Phase 7's two stages) ---------------------------------------
+
+@dataclass
+class Baseline:
+    coef: pd.Series         # house terms
+    intercept: float        # the constant the zip effects are centred on
+    zip_effect: pd.Series   # by zip: its own effect pulled toward stage 2's prediction
+    pdc_effect: pd.Series   # by PDC: sales-weighted mean zip effect (for zips with no components)
+    stage2: Stage2Fit
+    components: list[str]
+    columns: list[str]      # house design columns, in order
+
+
+def _house_design(sales: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
+    """Phase 6's house features on training's columns. Property-type dummies are built against training's
+    columns, not from whatever types this frame has, so a frame missing training's base type still lines up."""
+    X = _design(sales, "features").drop(columns="const")
+    for c in columns:
+        if c.startswith("type_"):
+            X[c] = (sales.property_type == c[len("type_"):]).astype(float)
+    return X.reindex(columns=columns, fill_value=0.0)
+
+
+def _stage2_prediction(model: Baseline, z: pd.DataFrame) -> pd.Series:
+    """Stage 2's fitted zip effect from components and PDC; NaN where a component is missing."""
+    c = model.stage2.fit.coef
+    pred = c["const"] + sum(c[k] * z[k] for k in model.components)
+    for name, b in c.items():
+        if name.startswith("pdc_name_"):
+            pred = pred + b * (z.pdc_name == name[len("pdc_name_"):]).astype(float)
+    return pred
+
+
+def fit_baseline(train: pd.DataFrame, y_star: pd.Series, zips: pd.DataFrame, components: list[str]) -> Baseline:
+    """Stage 1 (house + zip effects) on the time-adjusted price, stage 2 (zip effects on components + PDC), and
+    each zip's effect pulled toward stage 2's prediction by weight tau^2 / (tau^2 + se^2) (0 without an SE).
+    A zip with an effect but no components is pulled toward its PDC's mean instead."""
+    s1 = fit_stage1(train.assign(log_price=y_star), blocks={"house", "location"})
+    z = s1.zip_effects.merge(zips, on="zip_code", how="left")
+    s2 = fit_stage2(z, components)
+    pdc_effect = z.groupby("pdc_name").apply(lambda g: np.average(g.effect, weights=g.n), include_groups=False)
+    model = Baseline(s1.coef, s1.effect_centre, pd.Series(dtype=float), pdc_effect, s2, list(components),
+                     list(s1.coef.index))
+    prior = _stage2_prediction(model, z).fillna(z.pdc_name.map(pdc_effect))
+    w = (s2.tau ** 2 / (s2.tau ** 2 + z.se ** 2)).fillna(0.0)
+    model.zip_effect = pd.Series((prior + w * (z.effect - prior)).to_numpy(), index=z.zip_code)
+    return model
+
+
+def zip_effect_for(model: Baseline, sales: pd.DataFrame, zips: pd.DataFrame, use_own: bool = True) -> pd.Series:
+    """Each sale's zip effect: its zip's own (shrunk) effect; else stage 2's prediction from its components and
+    PDC; else its PDC's mean effect; else 0. Aligned to `sales`."""
+    keep = ["zip_code", *model.components] + ([] if "pdc_name" in sales else ["pdc_name"])
+    z = sales[["zip_code"] + (["pdc_name"] if "pdc_name" in sales else [])].merge(
+        zips[keep].drop_duplicates("zip_code"), on="zip_code", how="left")
+    out = _stage2_prediction(model, z)
+    if use_own:
+        out = z.zip_code.map(model.zip_effect).fillna(out)
+    out = out.fillna(z.pdc_name.map(model.pdc_effect)).fillna(0.0)
+    return pd.Series(out.to_numpy(), index=sales.index, name="zip_effect")
+
+
+def predict_baseline(model: Baseline, sales: pd.DataFrame, zips: pd.DataFrame) -> pd.Series:
+    """The regression's prediction of the time-adjusted price: house part + intercept + zip effect."""
+    house = _house_design(sales, model.columns).to_numpy(float) @ model.coef.to_numpy()
+    return pd.Series(house + model.intercept, index=sales.index) + zip_effect_for(model, sales, zips)
