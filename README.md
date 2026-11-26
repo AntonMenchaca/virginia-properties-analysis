@@ -190,11 +190,11 @@ ACS features.
 
 ### 8. Price and rent growth
 
-`notebooks/06_price_growth.ipynb` measures how much home prices and rents rose from 2020 to 2024 in
-each county, in a way that isn't fooled by which homes happened to sell. Like the EDA notebook, it
-reads the `clean` schema read-only, needs the county boundaries from `src.build.download_counties`,
-writes its figures to `figures/06_growth/` (gitignored), and has its outputs cleared before
-committing. The estimation code is in `src/analysis/prices.py` and `src/analysis/rents.py`, which the
+`notebooks/06_price_growth.ipynb` measures how much home prices rose from 2020 to 2024 in each county,
+in a way that isn't fooled by which homes happened to sell, and how much rents rose statewide and by
+region. Like the EDA notebook, it reads the `clean` schema read-only, needs the county boundaries from
+`src.build.download_counties` and the outside benchmarks below, writes its figures to
+`figures/06_growth/` (gitignored), and has its outputs cleared before committing. The estimation code is in `src/analysis/prices.py` and `src/analysis/rents.py`, which the
 tests cover.
 
 How growth is measured:
@@ -215,11 +215,21 @@ How growth is measured:
   and an interval.
 - **Rents:** RentCast's monthly zip averages, with the statewide seasonal pattern removed. Growth is a
   listing-weighted trend inside each stretch between RentCast source changes (`flag_rent_break`), of 6+
-  months each. A county's rent growth is the median of its zips, and covers metro counties only.
+  months each. It's reported statewide and by region (the median zip), covering metro zips only. Zip and
+  county rent growth isn't reported: zip by zip it doesn't agree with Zillow's rent index beyond chance.
+- **Outside checks:** FHFA's annual county House Price Index and Zillow's Observed Rent Index (ZORI, by zip
+  and county; source: Zillow Research) measure the same markets differently. They only check the results
+  and never enter them. Download them once (public files, cached in `data/reference/`):
+  ```
+  uv run python -m src.build.download_benchmarks
+  ```
+  `src/analysis/benchmarks.py` reads them. Both are revised as new data arrives, so the cached copies pin
+  the vintage the notebook was checked against; delete a file to refresh it.
 
 The notebook also compares the median-based answers with the hedonic index, shows each region's
 year-by-year path, tests whether places moved apart over time with an SVD checked against shuffled data
-(they didn't, beyond noise), and ends with a summary of what Phase 6 settled.
+(they didn't, beyond noise), compares the results with FHFA and Zillow, and ends with a summary of what
+Phase 6 settled.
 
 ## Layout
 
@@ -227,7 +237,7 @@ year-by-year path, tests whether places moved apart over time with an SVD checke
 data/                        # gitignored
   raw/rentcast/<endpoint>/   # cached API responses, one JSON file per page
   raw/acs/<vintage>/<geo>/   # one JSON file per ACS table
-  reference/                 # ZCTA–county relationship file, VA zip list
+  reference/                 # ZCTA–county relationship file, VA zip list, boundaries, FHFA and Zillow indexes
   phase1_transform/          # flattened CSVs
   phase2_clean/              # clean tables as CSVs, plus decision_log.md
   va.duckdb

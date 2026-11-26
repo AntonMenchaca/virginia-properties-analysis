@@ -7,7 +7,7 @@ import pytest
 
 from src.analysis.rents import (
     RENT_MIN_MONTHS, add_segments, cluster, deseasonalize, parallel_analysis, seasonal_factors, signal_components,
-    variance_shares, county_rent_growth, fill_matrix, rent_change_matrix, rent_series, rent_svd,
+    variance_shares, fill_matrix, rent_change_matrix, rent_series, rent_svd,
     zip_rent_growth,
 )
 from tests.factories import clean_table, insert
@@ -89,14 +89,6 @@ def test_zip_rate_weights_segments_by_listings():
     b["rent_break"] = b.t == 10
     rate = zip_rent_growth(pd.concat([a, b], ignore_index=True)).iloc[0].rate
     assert rate == pytest.approx(0.25 * np.log(1.01) + 0.75 * np.log(1.03), abs=1e-9)
-
-
-def test_county_rent_growth_is_median_of_zips():
-    zips = pd.DataFrame({"zip_code": ["a", "b", "c", "d"], "county_fips": ["51013"] * 3 + ["51059"],
-                         "rate": [0.001, 0.002, 0.010, np.nan]})
-    out = county_rent_growth(zips).set_index("county_fips")
-    assert out.loc["51013", "rate"] == pytest.approx(0.002) and out.loc["51013", "n_zips"] == 3
-    assert "51059" not in out.index  # a county whose only zip has no rate gets no row
 
 
 # Rent-change matrix, SVD, clusters -------------------------------------------------------------

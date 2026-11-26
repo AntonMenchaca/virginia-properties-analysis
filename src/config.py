@@ -40,6 +40,17 @@ CB_COUNTY_PATH = REFERENCE_DIR / "cb_2024_us_county_500k.zip"
 CB_ZCTA_URL = "https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_zcta520_500k.zip"
 CB_ZCTA_PATH = REFERENCE_DIR / "cb_2020_us_zcta520_500k.zip"
 
+# Outside benchmarks for the Phase 6 growth figures (src/analysis/benchmarks.py). Both are revised as new data
+# arrives, so a cached copy pins the vintage the notebook was checked against; delete it to refresh.
+# FHFA's annual county House Price Index (all-transactions), developmental.
+FHFA_COUNTY_URL = "https://www.fhfa.gov/hpi/download/annual/hpi_at_county.xlsx"
+FHFA_COUNTY_PATH = REFERENCE_DIR / "fhfa_hpi_at_county.xlsx"
+# Zillow Observed Rent Index (ZORI), smoothed, all homes, monthly; Zillow Research.
+ZORI_ZIP_URL = "https://files.zillowstatic.com/research/public_csvs/zori/Zip_zori_uc_sfrcondomfr_sm_month.csv"
+ZORI_ZIP_PATH = REFERENCE_DIR / "zori_zip.csv"
+ZORI_COUNTY_URL = "https://files.zillowstatic.com/research/public_csvs/zori/County_zori_uc_sfrcondomfr_sm_month.csv"
+ZORI_COUNTY_PATH = REFERENCE_DIR / "zori_county.csv"
+
 FIGURES_DIR = ROOT / "figures"
 
 # /properties pulls properties last sold up to this many days ago: back past 2020-01-01

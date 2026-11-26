@@ -2,7 +2,7 @@
 
 RentCast changes the source behind a zip's series now and then, which shows up as a jump that isn't the
 market (clean.market_monthly.flag_rent_break). So growth is only ever measured inside the stretches between
-those breaks, and a county's growth is the median of its zips' growth, never one listing-weighted average
+those breaks, and a region's growth is the median of its zips' growth, never one listing-weighted average
 across zips (where the big zips' source changes would dominate).
 """
 
@@ -98,14 +98,6 @@ def zip_rent_growth(series: pd.DataFrame, method: str = "trend", min_months: int
         rows.append({"zip_code": zip_code, "county_fips": z.county_fips.iloc[0], "rate": rate,
                      "growth": np.expm1(rate * GROWTH_MONTHS), "n_months": len(z), "n_segments": len(rates)})
     return pd.DataFrame(rows)
-
-
-def county_rent_growth(zip_growth: pd.DataFrame) -> pd.DataFrame:
-    """A county's rent growth is the median of its zips' rates (zips without a rate are left out)."""
-    z = zip_growth.dropna(subset=["rate"])
-    out = z.groupby("county_fips").agg(rate=("rate", "median"), n_zips=("rate", "size")).reset_index()
-    out["growth"] = np.expm1(out.rate * GROWTH_MONTHS)
-    return out
 
 
 # Rent-change matrix, SVD and clusters -----------------------------------------------------------
