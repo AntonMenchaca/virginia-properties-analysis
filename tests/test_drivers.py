@@ -10,10 +10,11 @@ import duckdb
 
 from src.analysis.drivers import (
     BLOCKS, NEIGHBORHOOD_FEATURES, PRICE_VARIABLES, block_r2, fill_missing, fit_pca, fit_stage1, fit_stage2,
+    flexible_growth, local_level_smooth,
     location_split, meta_regression, project, residual_tau, shapley_shares, varimax, wls,
 )
 from src.analysis.eda import ACS_FEATURES, acs_features
-from src.analysis.prices import _design, _robust_cov, hedonic_sample
+from src.analysis.prices import _design, _robust_cov, fit_hedonic, hedonic_sample
 from src.build.build_db import build_regions
 from tests.factories import clean_table
 from tests.test_eda import CLEAN_ACS, acs
@@ -528,3 +529,105 @@ def test_meta_regression_weighting_beats_equal_weights():
         X = pd.DataFrame({"const": 1.0, "x1": c.x1})
         equal.append(wls(np.log1p(c.own), X, pd.Series(np.ones(len(c)))).coef["x1"])
     assert np.std(weighted) < 0.8 * np.std(equal)
+
+
+
+# Robustness helpers -------------------------------------------------------------------------------
+
+def flex_sales(n: int = 20000, seed: int = 0, growth: float = 0.30, new_premium: float = 0.30,
+               age_step: float = -0.25, slope_2024: float = 0.8, min_age_2024: int = 10,
+               centre: float = 7.4, size_shift_2024: float = 0.0) -> pd.DataFrame:
+    """Sales in 8 zips: log price = year effect (2020 -> 2024 log growth ln(1 + growth), linear in between) +
+    slope x (log_sqft - centre) (slope 0.8, or slope_2024 in 2024) + log(1 + new_premium) for homes under 10 +
+    log(1 + age_step) for homes 50+ + zip + noise. By default 2024 sells no homes under 10 (ages 10-100 against
+    0-100), so an age effect fitted with the wrong shape leaks into growth. 2024's homes are size_shift_2024
+    larger in log sqft."""
+    rng = np.random.default_rng(seed)
+    year = rng.integers(2020, 2025, n)
+    zip_code = rng.choice([f"z{i}" for i in range(8)], n)
+    age = np.where(year == 2024, rng.integers(min_age_2024, 101, n), rng.integers(0, 101, n))
+    log_sqft = rng.normal(7.4, 0.3, n) + np.where(year == 2024, size_shift_2024, 0.0)
+    slope = np.where(year == 2024, slope_2024, 0.8)
+    zip_effect = pd.Series(rng.normal(0, 0.2, 8), index=[f"z{i}" for i in range(8)])[zip_code].to_numpy()
+    log_price = ((year - 2020) / 4 * np.log1p(growth) + slope * (log_sqft - centre) + np.log1p(new_premium) * (age < 10)
+                 + np.log1p(age_step) * (age >= 50) + zip_effect + rng.normal(0, 0.05, n))
+    return pd.DataFrame({"year": year, "zip_code": zip_code, "property_type": "Single Family", "log_price": log_price,
+                         "log_sqft": log_sqft, "log_lot": rng.normal(8.5, 0.5, n), "bedrooms": rng.integers(1, 7, n),
+                         "bathrooms": rng.choice([1.0, 2.0, 3.0], n), "age": age})
+
+
+def test_flexible_growth_fixes_misspecified_age():
+    df = flex_sales()
+    g, se = flexible_growth(df)
+    assert abs(g - 0.30) < 2 * se
+    assert abs(fit_hedonic(df, "full").growth()[0] - 0.30) > 2 * se  # age + age^2 can't fit the step
+
+
+def test_flexible_growth_year_slopes_for_2020_house():
+    # the size slope falls from 0.8 to 0.6 in 2024: the 2020 average house's change is the year term plus
+    # (0.6 - 0.8) x its log sqft above the pivot (7.0, below the typical home, so the slope change matters)
+    df = flex_sales(seed=1, new_premium=0.0, age_step=0.0, slope_2024=0.6, min_age_2024=0, centre=7.0,
+                    size_shift_2024=-0.2)
+    true = np.expm1(np.log1p(0.30) - 0.2 * (df.loc[df.year == 2020, "log_sqft"].mean() - 7.0))
+    g, se = flexible_growth(df, year_slopes=True)
+    assert abs(g - true) < 2 * se
+    assert abs(flexible_growth(df)[0] - true) > 2 * se  # one slope misreads it once 2024's homes are smaller
+
+
+def test_flexible_growth_year_slopes_needs_every_2020_age_bin_in_2024():
+    # 2024 sold no homes under 10: their 2024 effect isn't identified, so neither is the average 2020 home's
+    with pytest.raises(ValueError, match="age"):
+        flexible_growth(flex_sales(seed=2), year_slopes=True)
+
+
+def test_flexible_growth_raises_without_2024():
+    with pytest.raises(ValueError, match="2024"):
+        flexible_growth(flex_sales().query("year < 2024"))
+
+
+def random_walk(n: int = 60, q: float = 0.0004, noise: float = 0.02, seed: int = 0):
+    rng = np.random.default_rng(seed)
+    truth = np.cumsum(rng.normal(0.005, np.sqrt(q), n))
+    y = pd.Series(truth + rng.normal(0, noise, n))
+    return truth, y, pd.Series(np.full(n, noise))
+
+
+def test_local_level_smooth_beats_raw():
+    wins = 0
+    for seed in range(20):
+        truth, y, se = random_walk(seed=seed)
+        s = local_level_smooth(y, se)
+        assert list(s.columns) == ["level", "level_se"] and (s.level_se > 0).all()
+        wins += np.sqrt(np.mean((s.level - truth) ** 2)) < np.sqrt(np.mean((y - truth) ** 2))
+    assert wins >= 18
+
+
+def test_local_level_flat_truth():
+    _, y, se = random_walk(q=0.0, seed=1)
+    y = y - np.arange(len(y)) * 0.005  # remove the drift: a constant level plus noise
+    s = local_level_smooth(y, se)
+    assert np.ptp(s.level) < 0.25 * np.ptp(y)
+
+
+def test_local_level_handles_a_missing_month_and_a_known_base():
+    truth, y, se = random_walk(seed=2)
+    y[30], se[0], y[0] = np.nan, 0.0, truth[0]  # a month with no estimate; the base month known exactly
+    s = local_level_smooth(y, se)
+    assert np.isfinite(s.level).all() and s.level[0] == pytest.approx(truth[0]) and s.level_se[0] == pytest.approx(0)
+
+
+def test_flexible_growth_se_never_below_hc1(monkeypatch):
+    import src.analysis.drivers as drivers
+    original = drivers._robust_cov
+    df = flex_sales(seed=3)
+    monkeypatch.setattr(drivers, "_robust_cov", lambda *a: (original(*a)[0], None))  # HC1 only
+    se_hc1 = flexible_growth(df)[1]
+    monkeypatch.setattr(drivers, "_robust_cov", lambda *a: (original(*a)[0], original(*a)[0] / 4))  # CR1 smaller
+    assert flexible_growth(df)[1] == pytest.approx(se_hc1)
+
+
+def test_local_level_smoother_uses_both_sides():
+    # an interior month is informed by months on both sides, the last month only by earlier ones
+    truth, y, se = random_walk(seed=4)
+    s = local_level_smooth(y, se)
+    assert s.level_se.iloc[30] < 0.9 * s.level_se.iloc[-1]

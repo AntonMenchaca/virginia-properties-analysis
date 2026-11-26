@@ -13,10 +13,10 @@ from math import factorial
 
 import numpy as np
 import pandas as pd
-from scipy.optimize import brentq
+from scipy.optimize import brentq, minimize_scalar
 
 from src.analysis.eda import _vars
-from src.analysis.prices import _design, _robust_cov
+from src.analysis.prices import BASE_YEAR, WINDOW, _design, _robust_cov
 
 BLOCKS = ("house", "location", "time")
 TIME_COLUMNS = {"month": "sale_month", "year": "year"}
@@ -349,3 +349,108 @@ def meta_regression(counties: pd.DataFrame, predictors: list[str], cluster: str 
     tau = residual_tau(y, se, X)
     fit = wls(y, X, 1 / (se ** 2 + tau ** 2), d[cluster] if cluster else None)
     return MetaFit(fit, tau, len(d))
+
+
+
+# Robustness: a flexible hedonic form, and a smoothed monthly index ------------------------------
+
+AGE_BINS = [-1, 9, 19, 29, 39, 49, 59, 79, 99, 150]
+
+
+def _spline(x: np.ndarray, knots: np.ndarray) -> np.ndarray:
+    """Restricted (natural) cubic spline basis: x plus one column per inner knot, linear beyond the end knots."""
+    t, k = knots, len(knots)
+    cube = lambda u: np.maximum(u, 0.0) ** 3
+    cols = [x]
+    for j in range(k - 2):
+        cols.append((cube(x - t[j]) - cube(x - t[-2]) * (t[-1] - t[j]) / (t[-1] - t[-2])
+                     + cube(x - t[-1]) * (t[-2] - t[j]) / (t[-1] - t[-2])) / (t[-1] - t[0]) ** 2)
+    return np.column_stack(cols)
+
+
+def flexible_growth(df: pd.DataFrame, year_slopes: bool = False) -> tuple[float, float]:
+    """2020->2024 growth from a hedonic model with zip effects whose age and size effects are flexible: age in
+    bins (AGE_BINS) instead of age + age², log sqft as a natural cubic spline (knots at its 10th, 50th and 90th
+    percentiles) instead of a line. The other features are Phase 6's.
+
+    year_slopes=True also lets the age and size effects differ by year; growth is then the change for the
+    average 2020 home (the 2024 year term plus the 2024 interactions at that home's mean basis values).
+    SE clustered by zip, never below HC1."""
+    years = sorted(df.year.unique())
+    if BASE_YEAR not in years or WINDOW[1] not in years:
+        raise ValueError(f"growth {BASE_YEAR}-{WINDOW[1]} isn't identified: no sales in one of those years")
+    age_bin = pd.cut(df.age, AGE_BINS)
+    if year_slopes:
+        # an age bin sold in 2020 but not in 2024 has no identified 2024 effect, so the average 2020 home's
+        # change isn't identified either (least squares would silently split the year term)
+        missing = set(age_bin[df.year == BASE_YEAR]) - set(age_bin[df.year == WINDOW[1]])
+        if missing:
+            raise ValueError(f"age bins sold in {BASE_YEAR} but not {WINDOW[1]}: {sorted(map(str, missing))}")
+    other = _design(df, "features").drop(columns=["const", "log_sqft", "age", "age2"])
+    age = pd.get_dummies(age_bin, prefix="age", dtype=float).iloc[:, 1:]
+    age.columns = [f"age_{i}" for i in range(age.shape[1])]
+    knots = np.percentile(df.log_sqft, [10, 50, 90])
+    size = pd.DataFrame(_spline(df.log_sqft.to_numpy(float), knots), index=df.index,
+                        columns=[f"sqft_{i}" for i in range(len(knots) - 1)])
+    shape = pd.concat([age, size], axis=1)
+    yd = pd.DataFrame({f"y{y}": (df.year == y).astype(float) for y in years if y != BASE_YEAR}, index=df.index)
+    parts = [yd, other, shape]
+    if year_slopes:
+        parts.append(pd.DataFrame({f"{c}:{y}": shape[c] * yd[y] for y in yd for c in shape}, index=df.index))
+    X = pd.concat(parts, axis=1)
+    zips = df.zip_code.to_numpy()
+    Xd = X - X.groupby(zips).transform("mean")
+    Xd = Xd.loc[:, Xd.abs().sum() > 1e-12]
+    y = df.log_price.astype(float)
+    yv = (y - y.groupby(zips).transform("mean")).to_numpy()
+    Xa = Xd.to_numpy(float)
+    beta, *_ = np.linalg.lstsq(Xa, yv, rcond=None)
+    hc1, cr1 = _robust_cov(Xa, yv - Xa @ beta, zips, df.zip_code.nunique())
+
+    end = f"y{WINDOW[1]}"
+    grad = pd.Series(0.0, index=Xd.columns)
+    grad[end] = 1.0
+    if year_slopes:
+        base_mean = shape[df.year == BASE_YEAR].mean()
+        for c in shape:
+            if f"{c}:{end}" in grad.index:
+                grad[f"{c}:{end}"] = base_mean[c]
+    g = grad.to_numpy()
+    log_growth = float(g @ beta)
+    var = float(g @ hc1 @ g) if cr1 is None else max(float(g @ cr1 @ g), float(g @ hc1 @ g))
+    return float(np.expm1(log_growth)), float(np.exp(log_growth) * np.sqrt(var))
+
+
+def _kalman(y: np.ndarray, h: np.ndarray, q: float):
+    """Local-level filter: level_t = level_t-1 + N(0, q); y_t = level_t + N(0, h_t). Diffuse start; a missing y
+    skips the update. Returns filtered and predicted means and variances, and the log likelihood."""
+    n = len(y)
+    a, P, ap, Pp = (np.zeros(n) for _ in range(4))
+    a_prev, P_prev, ll = 0.0, 1e7, 0.0
+    for t in range(n):
+        ap[t], Pp[t] = a_prev, P_prev + (q if t else 0.0)
+        if np.isnan(y[t]):
+            a[t], P[t] = ap[t], Pp[t]
+        else:
+            F = Pp[t] + h[t]
+            v, K = y[t] - ap[t], Pp[t] / F
+            a[t], P[t] = ap[t] + K * v, Pp[t] * (1 - K)
+            if t:  # the first observation only sets the diffuse start
+                ll -= 0.5 * (np.log(2 * np.pi * F) + v * v / F)
+        a_prev, P_prev = a[t], P[t]
+    return a, P, ap, Pp, ll
+
+
+def local_level_smooth(y: pd.Series, se: pd.Series) -> pd.DataFrame:
+    """A smoothed index: a local-level (random walk plus noise) model of a monthly series whose noise is each
+    month's own standard error, with the walk's variance fitted by maximum likelihood, then smoothed both ways
+    (Kalman filter and Rauch-Tung-Striebel smoother)."""
+    ya, h = np.asarray(y, float), np.asarray(se, float) ** 2
+    best = minimize_scalar(lambda lq: -_kalman(ya, h, np.exp(lq))[4], bounds=(-20, 2), method="bounded")
+    a, P, ap, Pp, _ = _kalman(ya, h, float(np.exp(best.x)))
+    level, var = a.copy(), P.copy()
+    for t in range(len(ya) - 2, -1, -1):
+        J = P[t] / Pp[t + 1] if Pp[t + 1] > 0 else 0.0
+        level[t] = a[t] + J * (level[t + 1] - ap[t + 1])
+        var[t] = P[t] + J ** 2 * (var[t + 1] - Pp[t + 1])
+    return pd.DataFrame({"level": level, "level_se": np.sqrt(np.maximum(var, 0.0))}, index=y.index)
