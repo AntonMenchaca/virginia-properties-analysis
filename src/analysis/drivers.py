@@ -14,6 +14,7 @@ from math import factorial
 import numpy as np
 import pandas as pd
 
+from src.analysis.eda import _vars
 from src.analysis.prices import _design, _robust_cov
 
 BLOCKS = ("house", "location", "time")
@@ -126,3 +127,98 @@ def shapley_shares(r2: dict[frozenset[str], float]) -> pd.DataFrame:
         own = r2[full] - r2[full - {j}]
         rows[j] = {"shapley": value, "own": own, "shared": value - own}
     return pd.DataFrame.from_dict(rows, orient="index").rename_axis("block")
+
+
+# Neighborhood traits from the ACS, and their principal components ---------------------------------
+
+# ACS estimates that are prices or rents: as stage 2 features they would "explain" a zip's price level with its
+# own price level.
+PRICE_VARIABLES = frozenset({"B25077_001", "B25064_001", "B25071_001", *_vars("B25070", 1, 11)})
+
+# Candidate features in eda.ACS_FEATURES' format (numerators; denominator or None). The notebook settles the list.
+NEIGHBORHOOD_FEATURES: dict[str, tuple[list[str], list[str] | None]] = {
+    "median_household_income": (["B19013_001"], None),
+    "median_age": (["B01002_001"], None),
+    "median_year_built": (["B25035_001"], None),
+    "population": (["B01003_001"], None),
+    "housing_units": (["B25001_001"], None),
+    "owner_share": (["B25003_002"], ["B25003_001"]),
+    "bachelors_plus_share": (_vars("B15003", 22, 25), ["B15003_001"]),
+    "unemployment_rate": (["B23025_005"], ["B23025_003"]),
+    "labor_force_share": (["B23025_002"], ["B23025_001"]),
+    "commute_45plus_share": (_vars("B08303", 11, 13), ["B08303_001"]),
+    "commute_60plus_share": (_vars("B08303", 12, 13), ["B08303_001"]),
+    "detached_share": (["B25024_002"], ["B25024_001"]),
+    "attached_share": (["B25024_003"], ["B25024_001"]),
+    "small_multi_share": (_vars("B25024", 4, 5), ["B25024_001"]),    # 2-4 units
+    "large_multi_share": (_vars("B25024", 6, 9), ["B25024_001"]),    # 5+ units
+    "mobile_home_share": (["B25024_010"], ["B25024_001"]),
+}
+
+FILL_METHODS = ("drop", "group_median")
+
+
+def fill_missing(features: pd.DataFrame, groups: pd.Series, how: str) -> pd.DataFrame:
+    """"drop": leave out rows with any missing feature. "group_median": fill a gap with the median of the row's
+    group (e.g. its PDC), else with the column median when the whole group lacks the feature."""
+    if how not in FILL_METHODS:
+        raise ValueError(f"how must be one of {FILL_METHODS}")
+    if how == "drop":
+        return features.dropna()
+    g = np.asarray(groups)
+    return features.fillna(features.groupby(g).transform("median")).fillna(features.median())
+
+
+def varimax(loadings: np.ndarray, max_iter: int = 500, tol: float = 1e-8) -> np.ndarray:
+    """Kaiser's varimax: the orthogonal rotation of the loadings that makes each column's squared loadings as
+    spread out as possible, so each feature loads mainly on one component (easier to name). It converges
+    linearly; at a relative tolerance of 1e-6 loadings can still be ~1e-3 off the optimum, hence 1e-8."""
+    p, k = loadings.shape
+    rotation, total = np.eye(k), 0.0
+    for _ in range(max_iter):
+        lr = loadings @ rotation
+        u, s, vh = np.linalg.svd(loadings.T @ (lr ** 3 - lr @ np.diag(np.sum(lr ** 2, axis=0)) / p))
+        rotation, previous, total = u @ vh, total, float(np.sum(s))
+        if previous and total < previous * (1 + tol):
+            break
+    return loadings @ rotation
+
+
+@dataclass
+class PCAResult:
+    mean: pd.Series
+    sd: pd.Series
+    loadings: pd.DataFrame   # features x PC1..PCk: correlation of each standardized feature with each component
+    weights: pd.DataFrame    # features x PC1..PCk: standardized features @ weights = unit-SD scores
+    explained: np.ndarray    # share of the standardized variance each component carries (after rotation, if any)
+
+
+def fit_pca(X: pd.DataFrame, k: int, rotate: bool = False) -> PCAResult:
+    """Principal components of the standardized columns of X (population SD), keeping k. rotate=True applies
+    varimax to the loadings and reorders the rotated components by the variance they carry. Signs are fixed so
+    each component's largest-magnitude loading is positive, so a component means the same thing in every fit."""
+    mean, sd = X.mean(), X.std(ddof=0)
+    Z = ((X - mean) / sd).to_numpy(float)
+    _, s, vt = np.linalg.svd(Z, full_matrices=False)
+    eig = s ** 2 / len(Z)
+    v = vt[:k].T
+    loadings = v * np.sqrt(eig[:k])
+    weights = v / np.sqrt(eig[:k])
+    if rotate:
+        rotated = varimax(loadings)
+        rotation = np.linalg.lstsq(loadings, rotated, rcond=None)[0]
+        loadings, weights = rotated, weights @ rotation
+        order = np.argsort(-np.sum(loadings ** 2, axis=0))
+        loadings, weights = loadings[:, order], weights[:, order]
+    signs = np.sign(loadings[np.argmax(np.abs(loadings), axis=0), np.arange(k)])
+    loadings, weights = loadings * signs, weights * signs
+    names = [f"PC{i + 1}" for i in range(k)]
+    return PCAResult(mean, sd, pd.DataFrame(loadings, index=X.columns, columns=names),
+                     pd.DataFrame(weights, index=X.columns, columns=names),
+                     np.sum(loadings ** 2, axis=0) / X.shape[1])
+
+
+def project(X: pd.DataFrame, pca: PCAResult) -> pd.DataFrame:
+    """Component scores for any rows with the same features (e.g. counties, on a fit to zips)."""
+    Z = (X[pca.mean.index] - pca.mean) / pca.sd
+    return Z @ pca.weights

@@ -6,10 +6,17 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from src.analysis.drivers import BLOCKS, block_r2, fit_stage1, shapley_shares
+import duckdb
+
+from src.analysis.drivers import (
+    BLOCKS, NEIGHBORHOOD_FEATURES, PRICE_VARIABLES, block_r2, fill_missing, fit_pca, fit_stage1, project,
+    shapley_shares, varimax,
+)
+from src.analysis.eda import ACS_FEATURES, acs_features
 from src.analysis.prices import _design, _robust_cov, hedonic_sample
 from src.build.build_db import build_regions
 from tests.factories import clean_table
+from tests.test_eda import CLEAN_ACS, acs
 
 
 # Shapley shares ---------------------------------------------------------------------------------
@@ -190,3 +197,123 @@ def test_hedonic_sample_has_month_and_trust(con):
     ])
     s = hedonic_sample(con)
     assert pd.Timestamp(s.loc[0, "sale_month"]) == pd.Timestamp(2022, 7, 1) and s.loc[0, "attr_trust"] == "confirmed"
+
+
+# Neighborhood features ----------------------------------------------------------------------------
+
+def test_no_price_variable_in_neighborhood_features():
+    used = {v.lstrip("-") for num, den in NEIGHBORHOOD_FEATURES.values() for v in num + (den or [])}
+    assert not used & PRICE_VARIABLES
+    assert {"B25077_001", "B25064_001", "B25071_001", "B25070_001", "B25070_011"} <= PRICE_VARIABLES
+
+
+@pytest.fixture
+def hood_con():
+    c = duckdb.connect()
+    counts = {"B25024_001": 100, "B25024_002": 50, "B25024_003": 30, "B25024_004": 5, "B25024_005": 5,
+              "B25024_006": 2, "B25024_007": 2, "B25024_008": 2, "B25024_009": 2, "B25024_010": 2,
+              "B08303_001": 200, "B08303_011": 10, "B08303_012": 6, "B08303_013": 4,
+              "B23025_001": 1000, "B23025_002": 600, "B25001_001": 500}
+    clean_table(c, "acs", CLEAN_ACS, [acs("22201", v, e, 1) for v, e in counts.items()])
+    yield c
+    c.close()
+
+
+def test_new_shares_computed(hood_con):
+    f = acs_features(hood_con, 2024, "zcta", max_cv=None, features=NEIGHBORHOOD_FEATURES).loc["22201"]
+    assert f.attached_share == pytest.approx(0.30) and f.small_multi_share == pytest.approx(0.10)
+    assert f.large_multi_share == pytest.approx(0.08) and f.mobile_home_share == pytest.approx(0.02)
+    assert f.commute_45plus_share == pytest.approx(0.10) and f.commute_60plus_share == pytest.approx(0.05)
+    assert f.labor_force_share == pytest.approx(0.60) and f.housing_units == 500
+
+
+def test_acs_features_default_unchanged(hood_con):
+    assert list(acs_features(hood_con, 2024, "zcta").columns) == list(ACS_FEATURES)
+
+
+def test_fill_missing():
+    f = pd.DataFrame({"x": [1.0, np.nan, 3.0, np.nan, 10.0], "y": [1.0, 2.0, 3.0, 4.0, 5.0]})
+    g = pd.Series(["A", "A", "A", "B", "C"])
+    assert fill_missing(f, g, "drop").index.tolist() == [0, 2, 4]
+    filled = fill_missing(f, g, "group_median")
+    assert filled.loc[1, "x"] == 2.0          # group A's median
+    assert filled.loc[3, "x"] == 3.0          # group B has no x: the column median
+    with pytest.raises(ValueError):
+        fill_missing(f, g, "mean")
+
+
+# PCA ----------------------------------------------------------------------------------------------
+
+def two_factor(n: int = 500, seed: int = 0) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    f1, f2 = rng.normal(size=n), rng.normal(size=n)
+    cols = {f"a{i}": f1 * w + rng.normal(0, 0.1, n) for i, w in enumerate((1.0, 0.8, -0.9))}
+    cols |= {f"b{i}": 5 + f2 * w + rng.normal(0, 0.1, n) for i, w in enumerate((2.0, 1.5, 1.0))}
+    return pd.DataFrame(cols)
+
+
+def test_pca_recovers_two_factors():
+    p = fit_pca(two_factor(), 2)
+    assert p.explained.sum() > 0.9 and list(p.loadings.columns) == ["PC1", "PC2"]
+
+
+def test_pca_scores_unit_sd_and_project_matches():
+    X = two_factor()
+    for rotate in (False, True):
+        p = fit_pca(X, 2, rotate=rotate)
+        s = project(X, p)
+        assert s.std(ddof=0).tolist() == pytest.approx([1.0, 1.0])
+        assert abs(np.corrcoef(s.PC1, s.PC2)[0, 1]) < 1e-8
+
+
+def test_pca_rotation_keeps_total_explained():
+    X = two_factor()
+    assert fit_pca(X, 2, rotate=True).explained.sum() == pytest.approx(fit_pca(X, 2).explained.sum())
+
+
+def test_pca_rotated_loadings_have_simple_structure():
+    L = fit_pca(two_factor(), 2, rotate=True).loadings.abs()
+    # each a-feature loads on one component, each b-feature on the other
+    assert L.loc[["a0", "a1", "a2"]].idxmax(axis=1).nunique() == 1
+    assert L.loc[["b0", "b1", "b2"]].idxmax(axis=1).nunique() == 1
+    assert L.loc["a0"].idxmax() != L.loc["b0"].idxmax()
+
+
+def test_pca_sign_convention_stable():
+    X = two_factor()
+    a, b = fit_pca(X, 2), fit_pca(X.sample(frac=1, random_state=1), 2)  # row-shuffled copy
+    pd.testing.assert_frame_equal(a.loadings, b.loadings, atol=1e-8)
+    for pc in a.loadings:  # each component's largest-|loading| feature is positive
+        assert a.loadings[pc].loc[a.loadings[pc].abs().idxmax()] > 0
+
+
+def test_varimax_recovers_simple_structure():
+    simple = np.array([[0.9, 0], [0.8, 0], [0.7, 0], [0, 0.9], [0, 0.8], [0, 0.7]])
+    t = np.radians(30)
+    rotated = simple @ np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
+    got = varimax(rotated)
+    assert np.allclose(np.sort(np.abs(got), axis=1), np.sort(np.abs(simple), axis=1), atol=1e-3)
+
+
+def test_pca_loadings_are_feature_score_correlations():
+    X = two_factor()
+    for rotate in (False, True):
+        p = fit_pca(X, 2, rotate=rotate)
+        s = project(X, p)
+        corr = pd.DataFrame({pc: [np.corrcoef(X[f], s[pc])[0, 1] for f in X] for pc in s}, index=X.columns)
+        pd.testing.assert_frame_equal(p.loadings, corr, atol=1e-8)
+
+
+def test_pca_rotated_components_ordered_by_variance():
+    # random group structures with correlated factors: varimax returns the components out of variance order in
+    # about a fifth of them (often with 3 components); fit_pca must reorder
+    for seed in range(40):
+        rng = np.random.default_rng(seed)
+        p, k = rng.integers(4, 9), rng.integers(2, 4)
+        F = rng.normal(size=(500, k))
+        F[:, 1:] += rng.uniform(0, 1) * F[:, [0]]
+        W = np.zeros((p, k))
+        W[np.arange(p), rng.integers(0, k, p)] = rng.uniform(0.3, 1.5, p)
+        X = pd.DataFrame(F @ W.T + rng.normal(0, 0.4, (500, p)), columns=[f"x{i}" for i in range(p)])
+        e = fit_pca(X, int(k), rotate=True).explained
+        assert np.all(np.diff(e) <= 1e-12), seed

@@ -198,8 +198,9 @@ ACS_FEATURES: dict[str, tuple[list[str], list[str] | None]] = {
 }
 
 
-def _acs_wide(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    needed = sorted({v.lstrip("-") for num, den in ACS_FEATURES.values() for v in num + (den or [])})
+def _acs_wide(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str,
+              features: dict = ACS_FEATURES) -> tuple[pd.DataFrame, pd.DataFrame]:
+    needed = sorted({v.lstrip("-") for num, den in features.values() for v in num + (den or [])})
     long = con.execute("""
         SELECT geoid, variable, estimate, moe FROM clean.acs
         WHERE vintage = ? AND geo_level = ? AND variable IN (SELECT unnest(?))
@@ -223,10 +224,11 @@ def _sum(est: pd.DataFrame, moe: pd.DataFrame, terms: list[str]) -> tuple[pd.Ser
     return total, np.sqrt(nonzero_part + zero_part)
 
 
-def _features_and_cv(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    est, moe = _acs_wide(con, vintage, geo_level)
+def _features_and_cv(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str,
+                     features: dict = ACS_FEATURES) -> tuple[pd.DataFrame, pd.DataFrame]:
+    est, moe = _acs_wide(con, vintage, geo_level, features)
     values, cvs = pd.DataFrame(index=est.index), pd.DataFrame(index=est.index)
-    for name, (num, den) in ACS_FEATURES.items():
+    for name, (num, den) in features.items():
         x, x_moe = _sum(est, moe, num)
         if den is None:
             value, value_moe = x, x_moe
@@ -242,19 +244,20 @@ def _features_and_cv(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: st
     return values, cvs
 
 
-def acs_feature_cv(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str) -> pd.DataFrame:
+def acs_feature_cv(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str,
+                   features: dict = ACS_FEATURES) -> pd.DataFrame:
     """Coefficient of variation of each ACS feature, from a margin of error derived with the Census formulas
     (sums: root-sum-of-squares; shares: the proportion formula). NaN where it can't be computed (an estimate
     of 0, or a margin the Census didn't publish)."""
-    return _features_and_cv(con, vintage, geo_level)[1]
+    return _features_and_cv(con, vintage, geo_level, features)[1]
 
 
 def acs_features(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str,
-                 max_cv: float | None = CV_LOW) -> pd.DataFrame:
-    """One row per geography, one column per ACS_FEATURES entry. A feature is NaN when any input is missing
-    or its denominator is 0, and (unless max_cv is None) when its own CV is above max_cv: the cleaning
+                 max_cv: float | None = CV_LOW, features: dict = ACS_FEATURES) -> pd.DataFrame:
+    """One row per geography, one column per entry of `features` (ACS_FEATURES by default). A feature is NaN
+    when any input is missing or its denominator is 0, and (unless max_cv is None) when its own CV is above max_cv: the cleaning
     layer's "low reliability" cutoff by default. A feature whose CV can't be computed is kept, as the cleaning
     layer keeps "undefined" reliability. Judging the feature, not each input, keeps totals whose small parts
     are noisy but whose sum is precise (e.g. bachelor's or higher, which adds four education categories)."""
-    values, cvs = _features_and_cv(con, vintage, geo_level)
+    values, cvs = _features_and_cv(con, vintage, geo_level, features)
     return values if max_cv is None else values.mask(cvs > max_cv)
