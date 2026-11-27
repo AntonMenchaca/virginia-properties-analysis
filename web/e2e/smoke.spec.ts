@@ -61,3 +61,33 @@ test("a malformed link falls back to the default view", async ({ page }) => {
   await expect(page.getByLabel("Legend: Price growth 2020–24")).toBeVisible();
   await expect(panel(page).getByText("Click a county to see its details.")).toBeVisible();
 });
+
+test("a zoom preset re-centres the map even when it's already the active one", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".maplibregl-canvas")).toBeVisible();
+  await page.waitForTimeout(500);
+  const box = await page.locator(".map").boundingBox();
+  if (!box) throw new Error("no map");
+  // pan Alpha (at the centre) well off to the left
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 450, box.y + box.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Statewide" }).click();
+  await page.waitForTimeout(1200);
+  await page.locator(".map").click();
+  await expect(panel(page).getByRole("heading", { name: "Alpha County" })).toBeVisible();
+});
+
+test("clicking empty map in the sales view clears the selected sale", async ({ page }) => {
+  await page.goto("/?view=sales&selected=0");
+  await expect(panel(page).getByText("Why LightGBM priced it there")).toBeVisible();
+  // the panel fills from the URL before the map has loaded; clicks need the map's layers
+  await expect(page.locator(".maplibregl-canvas")).toBeVisible();
+  await page.waitForTimeout(500);
+  const box = await page.locator(".map").boundingBox();
+  if (!box) throw new Error("no map");
+  await page.mouse.click(box.x + box.width - 60, box.y + box.height - 80); // the ocean: no sales there
+  await expect(page).not.toHaveURL(/selected=/);
+  await expect(panel(page).getByText("Click a sale to see why it was priced the way it was.")).toBeVisible();
+});

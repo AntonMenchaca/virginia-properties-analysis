@@ -1,6 +1,6 @@
 import type { PickingInfo } from "@deck.gl/core";
 import { MapboxOverlay } from "@deck.gl/mapbox";
-import type { Map as MapLibreMap } from "maplibre-gl";
+import type { MapMouseEvent, Map as MapLibreMap } from "maplibre-gl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Sales } from "../data/types";
 import { dollars } from "../format";
@@ -24,6 +24,9 @@ interface Tip {
   title: string;
   value: string;
 }
+
+/** Pixels around the pointer that count as hitting a dot (dots can be 3 px across). */
+const PICK_RADIUS = 6;
 
 const MODEL_LABEL: Record<Model, string> = { lgbm: "LightGBM", regression: "Regression" };
 
@@ -57,22 +60,25 @@ export function SalesOverlay(props: Props) {
         value: `${MODEL_LABEL[p.model]} ${dollars(pred)} (${off >= 0 ? "+" : "−"}${Math.abs(off).toFixed(1)}%)`,
       });
     };
-    const onClick = (info: PickingInfo) => {
-      const p = latest.current;
-      p.onSelect(info.index >= 0 ? String(p.ps.rows[info.index]) : undefined);
-    };
     const o = new MapboxOverlay({
       // drawn over the map: deck.gl's interleaved mode (dots under the place names) errors on every frame
       // with this MapLibre version
       interleaved: false,
-      pickingRadius: 6,
+      pickingRadius: PICK_RADIUS,
       onHover,
-      onClick,
       getCursor: ({ isHovering }) => (isHovering ? "pointer" : "grab"),
     });
+    // deck's onClick only fires on a dot; MapLibre's click fires everywhere, so an empty click deselects
+    const onMapClick = (e: MapMouseEvent) => {
+      const p = latest.current;
+      const hit = o.pickObject({ x: e.point.x, y: e.point.y, radius: PICK_RADIUS, layerIds: ["sales"] });
+      p.onSelect(hit && hit.index >= 0 ? String(p.ps.rows[hit.index]) : undefined);
+    };
     map.addControl(o);
+    map.on("click", onMapClick);
     overlay.current = o;
     return () => {
+      map.off("click", onMapClick);
       map.removeControl(o);
       overlay.current = null;
     };

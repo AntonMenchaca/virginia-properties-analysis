@@ -14,12 +14,14 @@ setWorkerUrl(workerUrl);
 
 interface Props {
   zoom?: ZoomPreset;
+  /** Changes on every preset click, so clicking the active preset again still re-fits the map. */
+  zoomRequest: number;
   /** Called once the style has loaded, so layers can be added; null when the map goes away. */
   onMap: (map: MapLibreMap | null) => void;
   children?: ReactNode;
 }
 
-export function MapView({ zoom, onMap, children }: Props) {
+export function MapView({ zoom, zoomRequest, onMap, children }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const initialZoom = useRef(zoom); // where the map opens; later zoom changes are handled below
@@ -55,7 +57,7 @@ export function MapView({ zoom, onMap, children }: Props) {
 
   useEffect(() => {
     if (zoom) mapRef.current?.fitBounds(PRESETS[zoom].bounds, { padding: 24, duration: 800 });
-  }, [zoom]);
+  }, [zoom, zoomRequest]);
 
   return (
     <div className="map-wrap">

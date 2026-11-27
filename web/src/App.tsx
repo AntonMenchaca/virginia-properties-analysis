@@ -34,6 +34,7 @@ export default function App() {
   const [state, update] = useUrlState();
   const onMap = useCallback((m: MapLibreMap | null) => setMap(m), []);
   const [chartsOpen, setChartsOpen] = useState(false);
+  const [zoomRequest, setZoomRequest] = useState(0);
   const closeCharts = useCallback(() => setChartsOpen(false), []);
 
   useEffect(() => {
@@ -80,8 +81,14 @@ export default function App() {
       {!error && !data && <p className="status">Loading…</p>}
       {data && panels && ps && (
         <main className="main">
-          <MapView zoom={state.zoom} onMap={onMap}>
-            <ZoomPresets zoom={state.zoom} onZoom={(zoom) => update({ zoom })} />
+          <MapView zoom={state.zoom} zoomRequest={zoomRequest} onMap={onMap}>
+            <ZoomPresets
+              zoom={state.zoom}
+              onZoom={(zoom) => {
+                update({ zoom });
+                setZoomRequest((n) => n + 1);
+              }}
+            />
             {map && (
               <CountyLayer
                 map={map}
