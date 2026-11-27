@@ -3,7 +3,13 @@ import type { View } from "../state/url";
 
 const VIEW_LABELS: Record<View, string> = { counties: "Counties", sales: "Sales" };
 
-export function TopBar({ view, onView }: { view: View; onView: (v: View) => void }) {
+interface Props {
+  view: View;
+  onView: (v: View) => void;
+  onCharts: () => void;
+}
+
+export function TopBar({ view, onView, onCharts }: Props) {
   return (
     <header className="topbar">
       <h1>Virginia housing 2020–24</h1>
@@ -15,6 +21,7 @@ export function TopBar({ view, onView }: { view: View; onView: (v: View) => void
           </button>
         ))}
       </div>
+      <button type="button" className="charts-button" onClick={onCharts}>Charts ▸</button>
     </header>
   );
 }

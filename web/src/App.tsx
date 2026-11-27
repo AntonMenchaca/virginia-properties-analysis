@@ -1,5 +1,5 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { ControlsRow } from "./components/ControlsRow";
 import { Legend } from "./components/Legend";
 import { MapView } from "./components/MapView";
@@ -24,12 +24,17 @@ import { useUrlState } from "./state/url";
 
 const MODEL_LABEL = { lgbm: "LightGBM", regression: "Regression" } as const;
 
+// Vega is large; the drawer and its charts load on first open, keeping the first view fast
+const Drawer = lazy(() => import("./charts/Drawer"));
+
 export default function App() {
   const [data, setData] = useState<AppData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [map, setMap] = useState<MapLibreMap | null>(null);
   const [state, update] = useUrlState();
   const onMap = useCallback((m: MapLibreMap | null) => setMap(m), []);
+  const [chartsOpen, setChartsOpen] = useState(false);
+  const closeCharts = useCallback(() => setChartsOpen(false), []);
 
   useEffect(() => {
     loadAll().then(setData, (e: unknown) => setError(String(e)));
@@ -69,7 +74,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <TopBar view={state.view} onView={(view) => update({ view, selected: undefined })} />
+      <TopBar view={state.view} onView={(view) => update({ view, selected: undefined })} onCharts={() => setChartsOpen(true)} />
       <ControlsRow state={state} onChange={onControls} />
       {error && <p className="status" role="alert">Couldn't load the data: {error}</p>}
       {!error && !data && <p className="status">Loading…</p>}
@@ -124,6 +129,11 @@ export default function App() {
               />
             ) : undefined}
           </Panel>
+          {chartsOpen && (
+            <Suspense fallback={<div className="drawer"><p className="status">Loading charts…</p></div>}>
+              <Drawer charts={data.charts} population={state.population} onClose={closeCharts} />
+            </Suspense>
+          )}
         </main>
       )}
     </div>
