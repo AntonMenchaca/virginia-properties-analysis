@@ -11,6 +11,7 @@
   --land: #e7e6e0;        /* counties before a measure colours them */
   --outline: #ffffff;     /* county borders */
   --water: #dfe9f2;
+  --road: #ffffff;
   --accent: #2a78d6;      /* interactive affordances */
   --series-blue: #2a78d6;
   --series-orange: #eb6834;
@@ -35,6 +36,7 @@
     --land: #2a2a28;
     --outline: #121211;
     --water: #16202a;
+    --road: #6b6a64;
     --accent: #3987e5;
     --series-blue: #3987e5;
     --series-orange: #d95926;
@@ -54,6 +56,7 @@
   --land: #2a2a28;
   --outline: #121211;
   --water: #16202a;
+  --road: #6b6a64;
   --accent: #3987e5;
   --series-blue: #3987e5;
   --series-orange: #d95926;
@@ -253,4 +256,194 @@ body {
     flex-wrap: wrap;
     right: 12px;
   }
+}
+
+/* Map controls follow the theme (scoped to beat maplibre-gl.css, which loads after this file) */
+.map-wrap .maplibregl-ctrl-group,
+.map-wrap .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+
+.map-wrap .maplibregl-ctrl-attrib a {
+  color: var(--text-secondary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .maplibregl-ctrl-icon,
+  :root:where(:not([data-theme="light"])) .maplibregl-ctrl-attrib-button {
+    filter: invert(1);
+  }
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 2;
+  max-width: 280px;
+  padding: 6px 9px;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  pointer-events: none;
+}
+
+.tooltip-title {
+  font-weight: 600;
+}
+
+/* County panel */
+.county-panel h2 {
+  margin: 0 0 2px;
+  font-size: 20px;
+}
+
+.county-panel h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.county-panel section {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.subtle,
+.note,
+.muted-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.muted-text {
+  color: var(--text-muted);
+}
+
+.note.warn::before {
+  content: "⚠ ";
+}
+
+.county-panel > .subtle {
+  margin-bottom: 10px;
+}
+
+.headline-number {
+  margin: 2px 0;
+  font-size: 15px;
+}
+
+.headline-number strong {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.interval {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sparkline {
+  margin: 8px 0 0;
+}
+
+.sparkline svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sparkline .line {
+  fill: none;
+  stroke: var(--series-blue);
+  stroke-width: 2;
+}
+
+.sparkline .line.dashed {
+  stroke-dasharray: 4 3;
+}
+
+.sparkline .dot {
+  fill: var(--series-blue);
+  stroke: var(--surface-1);
+  stroke-width: 2;
+}
+
+.sparkline .baseline {
+  stroke: var(--border);
+}
+
+.sparkline text {
+  font-size: 11px;
+  fill: var(--text-secondary);
+}
+
+.sparkline .end-label {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--text-primary);
+}
+
+.sparkline figcaption {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.drivers {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drivers li {
+  display: grid;
+  grid-template-columns: 120px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.driver-bar-track {
+  height: 10px;
+}
+
+.driver-bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+
+.driver-bar.up {
+  background: var(--series-blue);
+}
+
+.driver-bar.down {
+  background: var(--series-orange);
+}
+
+.driver-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.link-button {
+  margin-top: 12px;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
 }
