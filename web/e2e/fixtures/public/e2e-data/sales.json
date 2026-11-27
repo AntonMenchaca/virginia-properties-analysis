@@ -1,0 +1,1 @@
+{"n":20,"dtype":"float32","byte_order":"little","columns":["lon","lat","actual_price","pred_lgbm_valuation","pred_lgbm_forecast","pred_regression_valuation","pred_regression_forecast","county_index","population_index"],"counties":["51001","51003","51005"],"populations":["All types","Single Family"]}

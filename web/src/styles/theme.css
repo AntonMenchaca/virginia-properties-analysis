@@ -1,0 +1,677 @@
+/* Theme tokens: light and dark are each chosen for their surface, not flipped. Series colours mark data
+   only; text always uses the text tokens. */
+:root {
+  color-scheme: light;
+  --surface-0: #f3f2ee;   /* page and map background */
+  --surface-1: #fcfcfb;   /* panels, bars */
+  --border: #dddcd5;
+  --text-primary: #0b0b0b;
+  --text-secondary: #52514e;
+  --text-muted: #77766f;
+  --land: #e7e6e0;        /* counties before a measure colours them */
+  --outline: #ffffff;     /* county borders */
+  --water: #dfe9f2;
+  --road: #ffffff;
+  --accent: #2a78d6;      /* interactive affordances */
+  --series-blue: #2a78d6;
+  --series-orange: #eb6834;
+  --series-aqua: #1baf7a;
+  --series-gray: #c3c2b7;
+  --focus: #2a78d6;
+  --panel-width: 380px;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text-primary);
+  background: var(--surface-0);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --surface-0: #121211;
+    --surface-1: #1a1a19;
+    --border: #383835;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #9a998f;
+    --land: #2a2a28;
+    --outline: #121211;
+    --water: #16202a;
+    --road: #6b6a64;
+    --accent: #3987e5;
+    --series-blue: #3987e5;
+    --series-orange: #d95926;
+    --series-aqua: #199e70;
+    --focus: #3987e5;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #121211;
+  --surface-1: #1a1a19;
+  --border: #383835;
+  --text-primary: #f0efec;
+  --text-secondary: #c3c2b7;
+  --text-muted: #9a998f;
+  --land: #2a2a28;
+  --outline: #121211;
+  --water: #16202a;
+  --road: #6b6a64;
+  --accent: #3987e5;
+  --series-blue: #3987e5;
+  --series-orange: #d95926;
+  --series-aqua: #199e70;
+  --focus: #3987e5;
+}
+
+body {
+  margin: 0;
+  background: var(--surface-0);
+}
+
+*:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Layout B: top bar, controls row, then the map with a fixed panel on the right. */
+.app {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  height: 100vh;
+}
+
+.topbar,
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.topbar .spacer,
+.controls .spacer {
+  flex: 1;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.segmented button {
+  border: 0;
+  padding: 6px 14px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.segmented button[aria-pressed="true"] {
+  color: var(--surface-1);
+  background: var(--text-primary);
+}
+
+.controls label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.controls select {
+  font: inherit;
+  font-size: 14px;
+  padding: 4px 6px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.main {
+  display: grid;
+  grid-template-columns: 1fr var(--panel-width);
+  min-height: 0;
+}
+
+.map-wrap {
+  position: relative;
+  min-height: 0;
+}
+
+/* beats maplibre-gl.css, which sets the map container to position: relative */
+.map-wrap > .map {
+  position: absolute;
+  inset: 0;
+}
+
+.presets {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+}
+
+.presets button {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 10px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.presets button[aria-pressed="true"] {
+  border-color: var(--text-primary);
+  font-weight: 600;
+}
+
+.legend {
+  position: absolute;
+  left: 12px;
+  bottom: 28px;
+  z-index: 1;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.legend .title {
+  margin-bottom: 4px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.legend .ramp {
+  width: 220px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.legend .ticks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+
+.legend .note {
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+.panel {
+  overflow-y: auto;
+  padding: 16px;
+  background: var(--surface-1);
+  border-left: 1px solid var(--border);
+}
+
+.panel .empty {
+  color: var(--text-muted);
+}
+
+.status {
+  padding: 24px;
+  color: var(--text-secondary);
+}
+
+/* Phones shouldn't break: the panel goes under the map. */
+@media (max-width: 760px) {
+  .app {
+    height: auto;
+  }
+
+  .main {
+    grid-template-columns: 1fr;
+    grid-template-rows: 60vh auto;
+  }
+
+  .panel {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .presets {
+    flex-wrap: wrap;
+    right: 12px;
+  }
+}
+
+/* Map controls follow the theme (scoped to beat maplibre-gl.css, which loads after this file) */
+.map-wrap .maplibregl-ctrl-group,
+.map-wrap .maplibregl-ctrl.maplibregl-ctrl-attrib {
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+
+.map-wrap .maplibregl-ctrl-attrib a {
+  color: var(--text-secondary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .maplibregl-ctrl-icon,
+  :root:where(:not([data-theme="light"])) .maplibregl-ctrl-attrib-button {
+    filter: invert(1);
+  }
+}
+
+.tooltip {
+  position: absolute;
+  z-index: 2;
+  max-width: 280px;
+  padding: 6px 9px;
+  font-size: 13px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+  pointer-events: none;
+}
+
+.tooltip-title {
+  font-weight: 600;
+}
+
+/* County panel */
+.county-panel h2 {
+  margin: 0 0 2px;
+  font-size: 20px;
+}
+
+.county-panel h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.county-panel section {
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.subtle,
+.note,
+.muted-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.muted-text {
+  color: var(--text-muted);
+}
+
+.note.warn::before {
+  content: "⚠ ";
+}
+
+.county-panel > .subtle {
+  margin-bottom: 10px;
+}
+
+.headline-number {
+  margin: 2px 0;
+  font-size: 15px;
+}
+
+.headline-number strong {
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.interval {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sparkline {
+  margin: 8px 0 0;
+}
+
+.sparkline svg {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sparkline .line {
+  fill: none;
+  stroke: var(--series-blue);
+  stroke-width: 2;
+}
+
+.sparkline .line.dashed {
+  stroke-dasharray: 4 3;
+}
+
+.sparkline .dot {
+  fill: var(--series-blue);
+  stroke: var(--surface-1);
+  stroke-width: 2;
+}
+
+.sparkline .baseline {
+  stroke: var(--border);
+}
+
+.sparkline text {
+  font-size: 11px;
+  fill: var(--text-secondary);
+}
+
+.sparkline .end-label {
+  font-size: 12px;
+  font-weight: 600;
+  fill: var(--text-primary);
+}
+
+.sparkline figcaption {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.drivers {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drivers li {
+  display: grid;
+  grid-template-columns: 120px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+.driver-bar-track {
+  height: 10px;
+}
+
+.driver-bar {
+  display: block;
+  height: 100%;
+  border-radius: 0 4px 4px 0;
+}
+
+.driver-bar.up {
+  background: var(--series-blue);
+}
+
+.driver-bar.down {
+  background: var(--series-orange);
+}
+
+.driver-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.link-button {
+  margin-top: 12px;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  color: var(--accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+/* Sale panel */
+.sale-panel h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.sale-panel h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.sale-panel section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.prices {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.prices dt {
+  color: var(--text-secondary);
+}
+
+.prices dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.waterfall {
+  font-size: 13px;
+}
+
+.wf-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 62px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.wf-label {
+  line-height: 1.25;
+}
+
+.wf-track {
+  position: relative;
+  height: 12px;
+}
+
+.wf-bar {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.wf-bar.up {
+  background: var(--series-blue);
+}
+
+.wf-bar.down {
+  background: var(--series-orange);
+}
+
+.wf-bar.total {
+  background: var(--series-gray);
+}
+
+.wf-total {
+  font-weight: 600;
+}
+
+.wf-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Charts drawer: slides over the map and panel from the right */
+.main {
+  position: relative;
+}
+
+.charts-button {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 12px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 5;
+  width: min(640px, 100%);
+  overflow-y: auto;
+  padding: 16px 20px;
+  background: var(--surface-1);
+  border-left: 1px solid var(--border);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 14%);
+  animation: drawer-in 180ms ease-out;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer {
+    animation: none;
+  }
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.drawer-head h2 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.close-button {
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+  color: var(--text-secondary);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.chart-section {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.chart-section h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.chart-section .note {
+  margin: 4px 0 8px;
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.segmented.small button {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.inline-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.inline-select select {
+  font: inherit;
+  padding: 3px 6px;
+  color: var(--text-primary);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.region-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.region-picks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vega-chart {
+  width: 100%;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
