@@ -447,3 +447,90 @@ body {
 .link-button:hover {
   text-decoration: underline;
 }
+
+/* Sale panel */
+.sale-panel h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+
+.sale-panel h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.sale-panel section {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.prices {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.prices dt {
+  color: var(--text-secondary);
+}
+
+.prices dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.waterfall {
+  font-size: 13px;
+}
+
+.wf-row {
+  display: grid;
+  grid-template-columns: 150px 1fr 62px;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.wf-label {
+  line-height: 1.25;
+}
+
+.wf-track {
+  position: relative;
+  height: 12px;
+}
+
+.wf-bar {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.wf-bar.up {
+  background: var(--series-blue);
+}
+
+.wf-bar.down {
+  background: var(--series-orange);
+}
+
+.wf-bar.total {
+  background: var(--series-gray);
+}
+
+.wf-total {
+  font-weight: 600;
+}
+
+.wf-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}

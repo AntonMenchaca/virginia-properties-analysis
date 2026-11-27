@@ -1,38 +1,61 @@
 import { POPULATIONS } from "../data/types";
 import type { Population } from "../data/types";
-import { MEASURES } from "../state/url";
-import type { Measure, View } from "../state/url";
+import type { Framing, Model } from "../sales/summary";
 import { MEASURE_LABELS } from "../state/labels";
+import { COLOR_BYS, FRAMINGS, MEASURES, MODELS } from "../state/url";
+import type { ColorBy, Measure, UrlState } from "../state/url";
 
-interface Props {
-  view: View;
-  measure: Measure;
-  population: Population;
-  onChange: (patch: { measure?: Measure; population?: Population }) => void;
+const COLOR_LABELS: Record<ColorBy, string> = { price: "Sale price", error: "Model error" };
+const MODEL_LABELS: Record<Model, string> = { lgbm: "LightGBM", regression: "Regression" };
+const FRAMING_LABELS: Record<Framing, string> = { valuation: "Valuation", forecast: "Forecast" };
+
+interface SelectProps<T extends string> {
+  label: string;
+  value: T;
+  options: readonly T[];
+  labels: Record<T, string>;
+  onChange: (v: T) => void;
 }
 
-export function ControlsRow({ view, measure, population, onChange }: Props) {
+function Select<T extends string>({ label, value, options, labels, onChange }: SelectProps<T>) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {options.map((o) => (
+          <option key={o} value={o}>{labels[o]}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+const POPULATION_LABELS = Object.fromEntries(POPULATIONS.map((p) => [p, p])) as Record<Population, string>;
+
+interface Props {
+  state: UrlState;
+  onChange: (patch: Partial<UrlState>) => void;
+}
+
+export function ControlsRow({ state, onChange }: Props) {
   return (
     <div className="controls">
-      {view === "counties" && (
-        <label>
-          Show
-          <select value={measure} onChange={(e) => onChange({ measure: e.target.value as Measure })}>
-            {MEASURES.map((m) => (
-              <option key={m} value={m}>{MEASURE_LABELS[m]}</option>
-            ))}
-          </select>
-        </label>
+      {state.view === "counties" ? (
+        <Select<Measure> label="Show" value={state.measure} options={MEASURES} labels={MEASURE_LABELS}
+          onChange={(measure) => onChange({ measure })} />
+      ) : (
+        <>
+          <Select<ColorBy> label="Color dots by" value={state.colorBy} options={COLOR_BYS} labels={COLOR_LABELS}
+            onChange={(colorBy) => onChange({ colorBy })} />
+          <Select<Model> label="Model" value={state.model} options={MODELS} labels={MODEL_LABELS}
+            onChange={(model) => onChange({ model })} />
+          <Select<Framing> label="Framing" value={state.framing} options={FRAMINGS} labels={FRAMING_LABELS}
+            onChange={(framing) => onChange({ framing })} />
+        </>
       )}
       <span className="spacer" />
-      <label>
-        Homes
-        <select value={population} onChange={(e) => onChange({ population: e.target.value as Population })}>
-          {POPULATIONS.map((p) => (
-            <option key={p} value={p}>{p}</option>
-          ))}
-        </select>
-      </label>
+      <Select<Population> label="Homes" value={state.population} options={POPULATIONS} labels={POPULATION_LABELS}
+        onChange={(population) => onChange({ population })} />
     </div>
   );
 }

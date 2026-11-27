@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { POPULATIONS } from "../data/types";
 import type { Population } from "../data/types";
+import type { Framing, Model } from "../sales/summary";
 
 // The page's view lives in the URL query, so a slide can link straight to a view.
 
@@ -15,6 +16,11 @@ export type Measure = (typeof MEASURES)[number];
 export const ZOOMS = ["state", "nova", "hampton", "richmond"] as const;
 export type ZoomPreset = (typeof ZOOMS)[number];
 
+export const COLOR_BYS = ["price", "error"] as const;
+export type ColorBy = (typeof COLOR_BYS)[number];
+export const MODELS = ["lgbm", "regression"] as const;
+export const FRAMINGS = ["valuation", "forecast"] as const;
+
 export interface UrlState {
   view: View;
   measure: Measure;
@@ -22,9 +28,16 @@ export interface UrlState {
   /** A county FIPS in the counties view, a row of sales.bin in the sales view. */
   selected?: string;
   zoom?: ZoomPreset;
+  /** Sales view: dot colours, and which model and framing the colours and panel use. */
+  colorBy: ColorBy;
+  model: Model;
+  framing: Framing;
 }
 
-export const DEFAULT_STATE: UrlState = { view: "counties", measure: "growth", population: "Single Family", zoom: "state" };
+export const DEFAULT_STATE: UrlState = {
+  view: "counties", measure: "growth", population: "Single Family", zoom: "state",
+  colorBy: "price", model: "lgbm", framing: "valuation",
+};
 
 function oneOf<T extends string>(allowed: readonly T[], value: string | null, fallback: T): T {
   return value !== null && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
@@ -41,6 +54,9 @@ export function parseUrlState(search: string): UrlState {
     measure: oneOf(MEASURES, q.get("measure"), DEFAULT_STATE.measure),
     population: oneOf(POPULATIONS, q.get("population"), DEFAULT_STATE.population),
     zoom: oneOf(ZOOMS, q.get("zoom"), "state"),
+    colorBy: oneOf(COLOR_BYS, q.get("color"), DEFAULT_STATE.colorBy),
+    model: oneOf(MODELS, q.get("model"), DEFAULT_STATE.model),
+    framing: oneOf(FRAMINGS, q.get("framing"), DEFAULT_STATE.framing),
   };
   const selected = q.get("selected");
   if (selected !== null && SELECTION_FORMAT[view].test(selected)) state.selected = selected;
@@ -54,6 +70,9 @@ export function toSearch(s: UrlState): string {
   if (s.measure !== DEFAULT_STATE.measure) q.set("measure", s.measure);
   if (s.population !== DEFAULT_STATE.population) q.set("population", s.population);
   if (s.zoom && s.zoom !== DEFAULT_STATE.zoom) q.set("zoom", s.zoom);
+  if (s.colorBy !== DEFAULT_STATE.colorBy) q.set("color", s.colorBy);
+  if (s.model !== DEFAULT_STATE.model) q.set("model", s.model);
+  if (s.framing !== DEFAULT_STATE.framing) q.set("framing", s.framing);
   if (s.selected !== undefined) q.set("selected", s.selected);
   const str = q.toString();
   return str ? `?${str}` : "";
