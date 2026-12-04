@@ -1,7 +1,6 @@
 """Build DuckDB tables from the cached RentCast and ACS JSON (no API calls).
 
-Rebuilds every table in data/va.duckdb, which the README lists. Values load as-is; bad and non-market
-sales are flagged later by the clean build.
+Values load as-is into data/va.duckdb (tables listed in the README); the clean build flags bad sales later.
 
 Run: uv run python -m src.build.build_db  
 """

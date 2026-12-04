@@ -1,7 +1,6 @@
 """Pull Census ACS 5-year tables for Virginia counties and ZCTAs.
 
-Each table is saved as returned to data/raw/acs/<vintage>/<geo>/<table>.json and skipped on later runs.
-The API can't filter ZCTAs by state, so the ZCTA pull is national and filtered to Virginia at load.
+Tables are cached under data/raw/acs/, and the ZCTA pull is national because the API can't filter ZCTAs by state.
 
 Run: uv run python -m src.fetch.fetch_acs
 """

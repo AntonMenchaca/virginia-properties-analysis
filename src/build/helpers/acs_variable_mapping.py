@@ -1,7 +1,6 @@
 """Readable names for the ACS variables pulled by src.fetch.fetch_acs.
 
-ACS_VARIABLES maps "<table>_<line>" to a snake_case name and its label from the 2024 ACS 5-year metadata.
-Column suffixes:
+ACS_VARIABLES maps "<table>_<line>" to a snake_case name and its 2024 ACS label; column suffixes:
 
     B25070_007E   table B25070, line 007, E  = estimate
     B25070_007M                         M  = margin of error (90% confidence)

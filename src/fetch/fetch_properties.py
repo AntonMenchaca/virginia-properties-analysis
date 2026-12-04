@@ -1,7 +1,7 @@
 """Pull RentCast /properties statewide for every Virginia property sold since late 2019.
 
-One statewide result set times out when paged near its end, so the query is split into saleDateRange
-windows that keep every offset small. Windows overlap by one day, and the load removes the repeats by id.
+One statewide result set times out when paged deep, so the query is split into overlapping saleDateRange
+windows that keep every offset small.
 
 Run: uv run python -m src.fetch.fetch_properties --windows 2   # try the newest 2 windows first
      uv run python -m src.fetch.fetch_properties               # everything (~1,650 calls)

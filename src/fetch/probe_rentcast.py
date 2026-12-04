@@ -1,7 +1,6 @@
 """Small RentCast listings probe (6 new calls, capped at 10) before deciding on a listings pull.
 
-Checks listing counts, history depth and whether daysOld windows are fast, saving to data/probe_results.json.
-Calls time out after 30s with no retries, since a slow query is itself the answer.
+Checks listing counts, history depth and window speed, with no retries, since a slow query is itself the answer.
 
 Run: uv run python -m src.fetch.probe_rentcast
 """

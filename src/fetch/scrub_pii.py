@@ -1,7 +1,6 @@
 """Remove personal data and fields we don't keep from the cached RentCast responses.
 
-The fetch modules run it after every pull, and the README lists what's removed and why. Files are
-rewritten in place in the client's format, so the cache still finds them.
+Files are rewritten in place so the cache still finds them; the README lists what's removed and why.
 
 Run: uv run python -m src.fetch.scrub_pii
 """

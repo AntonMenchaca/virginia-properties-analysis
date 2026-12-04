@@ -1,7 +1,6 @@
 """Pull RentCast inactive listings statewide, in daysOld windows covering 2020-2024.
 
-Like fetch_properties, the statewide query is split into 7-day windows on a fixed day grid, newest first.
-A window that fails is skipped and retried on the next run, with fetched pages coming from the cache.
+The query is split into 7-day windows on a fixed day grid, and a failed window is retried on the next run.
 
 Run: uv run python -m src.fetch.fetch_listings sale --year 2024 --windows 2   # quick test
      uv run python -m src.fetch.fetch_listings sale --year 2024               # one year
