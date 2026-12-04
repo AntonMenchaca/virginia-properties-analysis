@@ -21,11 +21,8 @@ VA_STATE_ABBR = "VA"
 # 95 counties + 38 independent cities
 VA_COUNTY_EQUIVALENTS = 133
 
-# Each county or city's Planning District Commission and analysis region. Hand-built (committed, since the
-# roster is a web page, not a file): PDCs from https://www.vapdc.org/pdc-directory, numbers from
-# https://www.vapdc.org/pdc-map. Each PDC goes to the region of the metro area (Census 2023 CBSA delineation)
-# most of its 2020-2024 market sales are in; a county VAPDC lists under two PDCs goes to the one whose sales
-# share its metro area (the note column says which).
+# Each county's PDC and region, hand-built from https://www.vapdc.org/pdc-directory and
+# https://www.vapdc.org/pdc-map. Each PDC goes to the metro area (2023 CBSA) most of its market sales are in.
 REGIONS_CSV = ROOT / "src" / "reference" / "va_county_regions.csv"
 
 # Census TIGER/Line county boundaries, for assigning a county to properties from their coordinates.
@@ -40,8 +37,7 @@ CB_COUNTY_PATH = REFERENCE_DIR / "cb_2024_us_county_500k.zip"
 CB_ZCTA_URL = "https://www2.census.gov/geo/tiger/GENZ2020/shp/cb_2020_us_zcta520_500k.zip"
 CB_ZCTA_PATH = REFERENCE_DIR / "cb_2020_us_zcta520_500k.zip"
 
-# Outside benchmarks for the Phase 6 growth figures (src/analysis/benchmarks.py). Both are revised as new data
-# arrives, so a cached copy pins the vintage the notebook was checked against; delete it to refresh.
+# Outside benchmarks for the Phase 6 growth figures; the cached copy pins the vintage checked against.
 # FHFA's annual county House Price Index (all-transactions), developmental.
 FHFA_COUNTY_URL = "https://www.fhfa.gov/hpi/download/annual/hpi_at_county.xlsx"
 FHFA_COUNTY_PATH = REFERENCE_DIR / "fhfa_hpi_at_county.xlsx"
@@ -53,16 +49,12 @@ ZORI_COUNTY_PATH = REFERENCE_DIR / "zori_county.csv"
 
 FIGURES_DIR = ROOT / "figures"
 
-# /properties pulls properties last sold up to this many days ago: back past 2020-01-01
-# with margin, so it still covers 2020 if the pull runs weeks from now. Sales outside
-# 2020–2024 are filtered out when building the DB.
+# /properties pulls properties last sold up to this many days ago, back past 2020-01-01 with margin.
 PROPERTIES_MAX_DAYS_SINCE_SALE = 2600
 PROPERTIES_SALE_DATE_RANGE = f"*:{PROPERTIES_MAX_DAYS_SINCE_SALE}"
 
-# Listings pulls cover inactive listings listed this many days ago (daysOld). The range
-# is fixed rather than recomputed daily, so cached windows stay valid across days. It
-# spans 2020-01-01..2024-12-31 with margin; listings outside are dropped by listedDate
-# when building the DB.
+# daysOld range for the listings pull, fixed so cached windows stay valid across days. It spans 2020-2024
+# with margin, and listings outside are dropped at load.
 LISTINGS_DAYS_OLD_MIN = 640
 LISTINGS_DAYS_OLD_MAX = 2600
 

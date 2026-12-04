@@ -1,15 +1,7 @@
-"""Profile a phase 1 CSV: null counts and distinct values, per column.
+"""Profile a phase 1 CSV: nulls, distinct values, types, ranges, placeholder codes, text variants and broken
+links.
 
-Every column is read as text, and a null is an empty cell (how the CSV writer stores
-None), so the counts describe the file exactly as written. Nothing here changes data:
-the checks only report what a cleanup step would need to decide.
-
-- column_summary / value_counts: nulls and distinct values
-- type_check / parse_failures: values that don't parse as the column's type
-- number_ranges: min, max and percentiles of number columns
-- placeholder_counts: codes that stand in for missing data (-555555555, 0, "N/A", ...)
-- text_variant_summary / text_variants: the same value written differently (case, spaces)
-- check_links / missing_links: keys with no matching row in the table they point to
+Every column is read as text and nothing is changed, so the checks describe the file exactly as written.
 
 From a notebook: column_summary("rentcast/properties.csv")
                  value_counts("rentcast/properties.csv", "property_type")
@@ -84,10 +76,8 @@ def value_counts(file: str, column: str) -> pd.DataFrame:
 # 1. Values that don't parse
 
 def type_check(file: str) -> pd.DataFrame:
-    """For each column, the percent of non-null values that match each type in PATTERNS.
-
-    A column at 100% for one type is clean for that type; one at, say, 99.8% has a few
-    values to look at with parse_failures. "integer" values also count as "number".
+    """For each column, the percent of non-null values that match each type in PATTERNS. Use parse_failures
+    on a column just under 100% to see the odd values.
     """
     df = read_columns(file)
     rows = {}
@@ -119,12 +109,8 @@ def parse_failures(file: str, column: str, kind: str) -> pd.DataFrame:
 # 2. Ranges and outliers
 
 def number_ranges(file: str, columns: list[str] | None = None, min_number_pct: float = 95.0) -> pd.DataFrame:
-    """Count, min, percentiles and max of each number column.
-
-    With no columns given, uses every column where at least min_number_pct of non-null
-    values are numbers. That includes code-like columns (zip_code, county_fips, year);
-    their ranges still show values outside the expected set. Values that aren't numbers
-    are left out of the stats, not converted.
+    """Count, min, percentiles and max of each number column, by default every column at least min_number_pct
+    numeric. Values that aren't numbers are left out, not converted.
     """
     df = read_columns(file, columns)
     stats = {}

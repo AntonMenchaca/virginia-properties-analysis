@@ -1,11 +1,6 @@
-"""Show a slice of a phase 1 CSV without loading the whole file.
+"""Show a slice of a phase 1 CSV without loading the whole file, every column as text.
 
-Every column is read as text, so values show exactly as they are in the file (no type
-guessing, empty cells stay empty).
-
-With save=True the slice is also written to data/temp/, named after the file and the
-slice, with thousands shortened to k: start=10000, n_rows=3000 gives
-tax_assessments_start_10k_n_3k.csv.
+With save=True the slice is also written to data/temp/, e.g. tax_assessments_start_10k_n_3k.csv.
 
 From a notebook: view_csv("rentcast/tax_assessments.csv", start=1000, n_rows=50, save=True)
 """

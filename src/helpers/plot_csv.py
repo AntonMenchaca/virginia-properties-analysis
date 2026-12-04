@@ -60,11 +60,8 @@ def plot_top_values(counts: pd.DataFrame, top: int = 20) -> None:
 
 
 def plot_distribution(file: str, column: str, low_pct: float = 1, high_pct: float = 99, bins: int = 50) -> None:
-    """Histogram of one number column between its low_pct and high_pct percentiles.
-
-    The extremes are cut from the picture only (a $1B sale would squash every other
-    bar into one); the subtitle says how many rows fell outside. Values that aren't
-    numbers are left out, as in number_ranges.
+    """Histogram of one number column between its low_pct and high_pct percentiles. The extremes are cut from
+    the picture only, and the subtitle says how many rows fell outside.
     """
     values = read_columns(file, [column])[column]
     numbers = pd.to_numeric(values[values.str.fullmatch(PATTERNS["number"])])
