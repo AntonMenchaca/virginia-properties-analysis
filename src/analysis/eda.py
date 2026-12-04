@@ -1,10 +1,7 @@
-"""Data pulls and statistics for the Phase 5 EDA (notebooks/05_eda_kde.ipynb). Read-only on the database.
+"""Data pulls and statistics for the Phase 5 EDA (notebooks/05_eda_kde.ipynb), read-only on the database.
 
-The population is every market sale in the study window (clean.sales.is_market_sale AND
-period = '2020_2024') whose property's square footage isn't flagged implausible. The registry tags
-flag_sqft_implausible for Phases 5, 7 and 8, and the records it catches include whole apartment buildings
-sold as one "Condo" or "Single Family" ($47M-$123M, 190,000+ sqft), which aren't homes. A sale with no
-square footage stays in, with no price per sqft.
+The population is 2020-2024 market sales whose square footage isn't flagged implausible, which drops whole
+apartment buildings sold as one "Condo".
 """
 
 import duckdb
@@ -90,12 +87,8 @@ def count_modes(density: np.ndarray) -> int:
 
 
 def robust_bw_factor(values: np.ndarray) -> float:
-    """Silverman's (1986) rule of thumb, 0.9 * min(sd, IQR / 1.34) * n^(-1/5), as a gaussian_kde bw_method
-    factor (the bandwidth divided by the sample sd).
-
-    The project's KDE bandwidth (chosen in notebooks/05_eda_kde.ipynb, Step 3). Scott's rule and scipy's "silverman" scale
-    the sd alone, which the long tails of log prices inflate, so they flatten the peak. The IQR ignores the
-    tails. When the IQR is 0 (most values identical), the sd alone is used, as Silverman recommends.
+    """Silverman's robust bandwidth, 0.9 * min(sd, IQR / 1.34) * n^(-1/5), as a gaussian_kde factor. The IQR
+    ignores the long tails that make Scott's rule flatten the peak.
     """
     values = np.asarray(values, dtype=float)
     values = values[np.isfinite(values)]
@@ -106,9 +99,9 @@ def robust_bw_factor(values: np.ndarray) -> float:
 
 
 def jitter_round_prices(prices: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Sale prices with the rounding undone at random: a multiple of $5,000 spread uniformly over +/- $2,500, other
-    multiples of $1,000 over +/- $500, and prices ending in 900 ("$324,900") over the $500 below the next $1,000.
-    Other prices are left alone. A KDE feature that survives this isn't the rounding."""
+    """Sale prices with their rounding undone at random (multiples of $5,000, $1,000 and prices ending in
+    900). A KDE feature that survives this isn't the rounding.
+    """
     p = np.asarray(prices, dtype=float).copy()
     on_5k = p % 5_000 == 0
     on_1k = (p % 1_000 == 0) & ~on_5k
@@ -120,9 +113,9 @@ def jitter_round_prices(prices: np.ndarray, rng: np.random.Generator) -> np.ndar
 
 
 def lscv_bandwidth(x: np.ndarray, lo: float = 1e-4, hi: float = 1.0) -> float:
-    """The least-squares cross-validation bandwidth of a Gaussian KDE: the width minimising
-    integral(f^2) - (2/n) * sum of the leave-one-out density at each point, searched on a log grid between `lo`
-    and `hi` (in data units) and refined around the best grid point. Pairwise, so O(n^2): sample large data."""
+    """The least-squares cross-validation bandwidth of a Gaussian KDE, searched on a log grid between `lo`
+    and `hi`. It's O(n^2), so sample large data.
+    """
     x = np.asarray(x, dtype=float)
     x = x[np.isfinite(x)]
     n = len(x)
@@ -254,10 +247,9 @@ def acs_feature_cv(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str,
 
 def acs_features(con: duckdb.DuckDBPyConnection, vintage: int, geo_level: str,
                  max_cv: float | None = CV_LOW, features: dict = ACS_FEATURES) -> pd.DataFrame:
-    """One row per geography, one column per entry of `features` (ACS_FEATURES by default). A feature is NaN
-    when any input is missing or its denominator is 0, and (unless max_cv is None) when its own CV is above max_cv: the cleaning
-    layer's "low reliability" cutoff by default. A feature whose CV can't be computed is kept, as the cleaning
-    layer keeps "undefined" reliability. Judging the feature, not each input, keeps totals whose small parts
-    are noisy but whose sum is precise (e.g. bachelor's or higher, which adds four education categories)."""
+    """One row per geography and one column per feature, NaN when an input is missing or the feature's own CV
+    is above max_cv. Judging the feature rather than each input keeps precise totals built from noisy
+    parts.
+    """
     values, cvs = _features_and_cv(con, vintage, geo_level, features)
     return values if max_cv is None else values.mask(cvs > max_cv)

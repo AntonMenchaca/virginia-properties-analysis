@@ -1,8 +1,6 @@
-"""Price growth for Phase 6 (notebooks/06_price_growth.ipynb): repeat-sale pairs and the repeat-sales index.
+"""Price growth for Phase 6 (notebooks/06_price_growth.ipynb): repeat sales and the hedonic index.
 
-A repeat-sales index compares each home with itself: the log ratio of its later price over its earlier
-price is modeled as the market's change between the two sale years (Bailey, Muth and Nourse 1963). Holding
-the home fixed is what keeps the index from being fooled by which homes happened to sell.
+Both hold the home fixed, so growth isn't fooled by which homes happened to sell.
 """
 
 from dataclasses import dataclass
@@ -18,12 +16,9 @@ WINDOW = (2020, 2024)  # later sales must fall in the study window
 
 def repeat_sale_pairs(con: duckdb.DuckDBPyConnection, min_gap_days: int = 183,
                       later_years: tuple[int, int] = WINDOW) -> pd.DataFrame:
-    """Consecutive pairs of a property's market sales, whose later sale is in `later_years` (2020-2024 by
-    default; wider only for sensitivity checks), isn't contradicted
-    (`attr_trust`: a remodel between the sales would look like growth), and comes at least `min_gap_days`
-    after the earlier one. Non-market sales are filtered out before pairing, so a market sale pairs with the
-    previous market sale. Homes with implausible square footage are left out. County, PDC, region and zip
-    come from the later sale."""
+    """Consecutive market-sale pairs whose later sale is in `later_years`, at least `min_gap_days` apart and
+    not contradicted (a remodel would look like growth). Location columns come from the later sale.
+    """
     return con.execute("""
         WITH m AS (
             SELECT s.property_id, s.sale_date, s.sale_price, s.attr_trust, s.county_fips_final, s.zip_code
@@ -78,12 +73,8 @@ def _component_with_base(y1: np.ndarray, y2: np.ndarray) -> set[int]:
 
 def fit_repeat_sales(pairs: pd.DataFrame, start_year: int, early: str = "fold",
                      weighting: str = "ols") -> RepeatSalesFit:
-    """Bailey-Muth-Nourse index: log_ratio = sum_t gamma_t (D_t,later - D_t,earlier), with gamma_2020 = 0.
-
-    early: "fold" puts first sales before start_year into one "before" year (start_year - 1); "drop" drops them.
-    weighting: "ols", or "case_shiller", which down-weights pairs by an error variance that grows with the
-    holding period (fitted from the OLS residuals; floored so no weight is negative or infinite).
-    Raises ValueError when 2020 and 2024 can't both be placed on the index.
+    """Bailey-Muth-Nourse index with 2020 = 0, by OLS or Case-Shiller weights that shrink with the holding
+    period. Raises ValueError when 2020 and 2024 can't both be placed.
     """
     if early not in ("fold", "drop") or weighting not in ("ols", "case_shiller"):
         raise ValueError(f"unknown early={early!r} or weighting={weighting!r}")
@@ -133,9 +124,8 @@ def fit_repeat_sales(pairs: pd.DataFrame, start_year: int, early: str = "fold",
 
 
 # Hedonic index ----------------------------------------------------------------------------------
-# log price = sum_y gamma_y [sale year = y] + controls; gamma_2024 is the 2020->2024 change in log price with
-# the home's observed features held fixed. Used as the headline because RentCast's sale histories are too
-# uneven across years for repeat sales (see the notebook).
+# log price = sum_y gamma_y [sale year = y] + controls, so gamma_2024 is 2020->2024 growth with the home held
+# fixed. It's the headline because RentCast's sale histories are too uneven for repeat sales.
 
 CONTROLS = ("years", "size", "features", "full")
 BED_BINS, BED_LABELS = [-1, 1, 2, 3, 4, np.inf], ["0-1", "2", "3", "4", "5+"]
@@ -223,11 +213,9 @@ def _robust_cov(Xa: np.ndarray, resid: np.ndarray, clusters: np.ndarray,
 
 
 def fit_hedonic(df: pd.DataFrame, controls: str = "full", se: str = "cluster") -> HedonicFit:
-    """Time-dummy hedonic index for the sales in `df` (2020 = 0). Raises ValueError if 2020 or 2024 has no sales.
-
-    se: "hc1" (heteroscedasticity-robust, treats sales as independent) or "cluster" (CR1, clustered by zip, since
-    sales in the same zip share local shocks; never below HC1, because with only a few zips CR1 runs too small,
-    and with one zip it falls back to HC1)."""
+    """Time-dummy hedonic index for `df` (2020 = 0), raising ValueError if 2020 or 2024 has no sales.
+    se="cluster" clusters by zip (CR1), never below HC1.
+    """
     if controls not in CONTROLS:
         raise ValueError(f"controls must be one of {CONTROLS}")
     if se not in SE_METHODS:
@@ -273,12 +261,10 @@ OUTLIER_K = 3.0
 
 
 def flag_price_outliers(df: pd.DataFrame, k: float = OUTLIER_K) -> pd.Series:
-    """True for sales priced far from what their attributes and zip predict (distressed or otherwise not
-    like-for-like sales). Where their share changes between years, the index reads the change as price growth.
-
-    The residual of the full model is centred on the median residual of the sale's PDC and year, so a place isn't
-    judged against the statewide path, and a median isn't pulled by the outliers themselves. A sale is flagged
-    when that is more than `k` robust standard deviations (1.4826 x the median absolute deviation) from zero."""
+    """True for sales priced far from what their attributes and zip predict, since a changing share of them
+    reads as growth. Residuals are centred on their PDC and year's median and flagged beyond `k` robust
+    SDs.
+    """
     resid = fit_hedonic(df, "full", se="hc1").resid
     centred = resid - resid.groupby([df.pdc_name.to_numpy(), df.year.to_numpy()]).transform("median")
     spread = 1.4826 * (centred - centred.median()).abs().median()
@@ -294,9 +280,9 @@ def _interval(g: float, se: float) -> tuple[float, float]:
 
 
 def between_county_sd(est, se, groups) -> float:
-    """How much places truly differ within a group, beyond the noise in their estimates (Paule-Mandel): the
-    spread tau at which each estimate's squared gap from its group's precision-weighted centre, divided by its
-    variance (se^2 + tau^2), adds up to the degrees of freedom. 0 when noise alone explains the scatter."""
+    """How much places truly differ within a group beyond their own noise (Paule-Mandel). Returns 0 when
+    noise alone explains the scatter.
+    """
     b, s2, g = pd.Series(np.asarray(est, float)), pd.Series(np.asarray(se, float)) ** 2, pd.Series(np.asarray(groups))
     dof = len(b) - g.nunique()
 
@@ -314,15 +300,10 @@ def between_county_sd(est, se, groups) -> float:
 
 
 def shrunk_growth(data: pd.DataFrame, regions: pd.DataFrame, fit, tau: float | None = None) -> pd.DataFrame:
-    """2020->2024 growth for every county in `regions`: its own estimate pulled toward its PDC's centre, by more
-    the noisier it is. `fit(rows)` returns an object with .growth() or raises ValueError.
-
-    Working in log growth: counties in a PDC are taken to differ from the PDC's centre by a spread `tau`
-    (estimated across all PDCs with between_county_sd unless given). The centre is the precision-weighted mean
-    of the PDC's county estimates. A county's figure is centre + weight x (own - centre), with
-    weight = tau^2 / (tau^2 + se^2); its interval adds the uncertainty of the centre. A county with no estimate
-    gets the centre, with an interval as wide as the spread allows. A PDC with no estimates at all uses its
-    region's centre (`centre_from` says which)."""
+    """2020->2024 growth per county, its own estimate pulled toward its PDC's precision-weighted centre by
+    weight tau^2 / (tau^2 + se^2). Counties with no estimate get the centre, and PDCs with none use their
+    region's (`centre_from`).
+    """
     rows = []
     for r in regions.itertuples():
         d = data[data.county_fips == r.county_fips]

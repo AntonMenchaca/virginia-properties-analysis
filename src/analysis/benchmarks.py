@@ -1,11 +1,7 @@
-"""Outside benchmarks for the Phase 6 growth figures (notebooks/06_price_growth.ipynb).
+"""Outside benchmarks for the Phase 6 growth figures: FHFA's county House Price Index and Zillow's rent index
+(ZORI).
 
-- FHFA's annual county House Price Index (all-transactions): repeat sales and appraisals on mortgages bought
-  or guaranteed by Fannie Mae and Freddie Mac, so it leaves out cash sales.
-- Zillow's Observed Rent Index (ZORI, smoothed, all homes): asking rents on Zillow listings, by zip and county.
-  Source: Zillow Research, https://www.zillow.com/research/data/.
-
-Neither enters the analysis; they only check it. The files come from src/build/download_benchmarks.py.
+Neither enters the analysis; they only check it.
 """
 
 from pathlib import Path

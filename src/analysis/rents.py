@@ -1,9 +1,7 @@
 """Rent growth for Phase 6 (notebooks/06_price_growth.ipynb), from RentCast's monthly zip averages.
 
-RentCast changes the source behind a zip's series now and then, which shows up as a jump that isn't the
-market (clean.market_monthly.flag_rent_break). So growth is only ever measured inside the stretches between
-those breaks, and a region's growth is the median of its zips' growth, never one listing-weighted average
-across zips (where the big zips' source changes would dominate).
+Growth is measured only between source changes (flag_rent_break), and a region's growth is the median of its
+zips'.
 """
 
 import duckdb
@@ -58,11 +56,9 @@ def _calendar_month(t: pd.Series) -> pd.Series:
 
 
 def seasonal_factors(series: pd.DataFrame) -> pd.Series:
-    """The statewide seasonal pattern of log rent, by calendar month (1-12), with mean 0.
-
-    Rents rise in spring and dip in late fall, so a slope fitted on a few months picks up the season, not the
-    trend. Estimated from the data: the average monthly change by calendar month across zips (breaks and thin
-    months excluded), minus the overall average change, accumulated into a level."""
+    """The statewide seasonal pattern of log rent by calendar month, with mean 0. It's removed because a
+    slope fitted on a few months would otherwise pick up the season.
+    """
     changes = rent_change_matrix(series).mean(axis=0)
     by_month = changes.groupby(_calendar_month(pd.Series(changes.index, index=changes.index))).mean()
     steps = (by_month - by_month.mean()).reindex(range(1, 13), fill_value=0.0)
@@ -76,12 +72,8 @@ def deseasonalize(series: pd.DataFrame, factors: pd.Series) -> pd.DataFrame:
 
 
 def zip_rent_growth(series: pd.DataFrame, method: str = "trend", min_months: int = RENT_MIN_MONTHS) -> pd.DataFrame:
-    """Monthly log rent growth per zip, from the segments between breaks.
-
-    method "trend": each segment with at least `min_months` months gets a listing-weighted trend slope.
-    method "endpoints": each segment with at least max(min_months, 6) months gets its first-to-last pooled change.
-    A zip's rate is the mean of its segments' rates weighted by each segment's total listings; a zip with no
-    usable segment gets NaN. growth = exp(rate * 48) - 1, i.e. over four years.
+    """Monthly log rent growth per zip from the segments between breaks, by trend slope or first-to-last
+    change, weighted by listings. growth = exp(rate * 48) - 1, over four years.
     """
     if method not in ("trend", "endpoints"):
         raise ValueError(f"unknown method {method!r}")
@@ -129,9 +121,9 @@ def parallel_analysis(x: np.ndarray, n_perm: int = 200, q: float = 95, seed: int
 
 
 def resample_cell_medians(cells: pd.DataFrame, rng: np.random.Generator) -> np.ndarray:
-    """One draw of pure sampling noise in a rows x cols matrix of cell medians. `cells` has one row per sale:
-    row, col, value. Each cell's values are centred on their own median and resampled with replacement at the
-    cell's size, so a draw keeps every cell's size and spread but nothing about where the cell is centred."""
+    """One draw of pure sampling noise in a matrix of cell medians. Each cell is centred on its median and
+    resampled at its own size.
+    """
     centred = cells.value - cells.groupby(["row", "col"]).value.transform("median")
     keys = pd.MultiIndex.from_frame(cells[["row", "col"]])
     rows, cols = keys.levels[0], keys.levels[1]
@@ -142,12 +134,9 @@ def resample_cell_medians(cells: pd.DataFrame, rng: np.random.Generator) -> np.n
 
 
 def sampling_null(cells: pd.DataFrame, transform=None, n_sim: int = 200, q: float = 95, seed: int = 0) -> np.ndarray:
-    """The q-th percentile of each component's variance share when the matrix is pure sampling noise: cell medians
-    redrawn by resample_cell_medians, differenced along the columns, then `transform`ed as the real matrix was.
-
-    For a matrix of period-to-period changes this replaces parallel_analysis: differencing ties each row's
-    neighbouring columns together (one noisy level enters two changes, with opposite signs), and shuffling
-    columns destroys that tie, so the shuffled baseline sits too low and noise passes for shared timing."""
+    """The q-th percentile of each component's variance share when the matrix is pure sampling noise. It
+    replaces parallel_analysis for differenced data (see the README).
+    """
     rng = np.random.default_rng(seed)
     transform = transform or (lambda x: x)
     sims = [variance_shares(transform(np.diff(resample_cell_medians(cells, rng), axis=1))) for _ in range(n_sim)]

@@ -1,10 +1,7 @@
 """The price model, for Phase 8 (notebooks/08_price_model.ipynb).
 
-Both models predict a time-adjusted price: log price minus a monthly market index for the sale's PDC. That way
-neither has to extrapolate time to a year it never saw, and the two framings differ by one term, the market level
-added back for the test year:
-- valuation: the level is known at the sale month (cross-fitted from other test-year sales, never the sale's own);
-- forecast: only what was known at the end of the training years (the last level, or its recent drift).
+Both models predict log price minus a monthly PDC market index, and the valuation and forecast framings differ
+only in how the test year's market level is added back.
 """
 
 from dataclasses import dataclass
@@ -38,9 +35,7 @@ def _fit_index(sales: pd.DataFrame, months: pd.DatetimeIndex) -> pd.DataFrame:
 
 
 def flag_training_outliers(sales: pd.DataFrame, k: float = OUTLIER_K) -> pd.Series:
-    """Phase 6's price-outlier rule (prices.flag_price_outliers) for any span of years, so it can be fitted on
-    the training years alone: stage 1's residual (house, zip and sale-year effects), centred on the median of
-    the sale's PDC and year, flagged beyond k robust SDs (1.4826 x MAD)."""
+    """Phase 6's price-outlier rule for any span of years, so it can be fitted on the training years alone."""
     resid = fit_stage1(sales, time="year").resid
     centred = resid - resid.groupby([sales.pdc_name.to_numpy(), sales.year.to_numpy()]).transform("median")
     spread = 1.4826 * (centred - centred.median()).abs().median()
@@ -49,9 +44,9 @@ def flag_training_outliers(sales: pd.DataFrame, k: float = OUTLIER_K) -> pd.Seri
 
 def pdc_index(sales: pd.DataFrame, min_sales: int, months: pd.DatetimeIndex | None = None,
               own: set | None = None) -> pd.DataFrame:
-    """A smoothed monthly market index for each PDC, relative to its first month. A PDC with fewer than `min_sales`
-    sales takes its region's index (fitted on all the region's sales) and is labelled "region". `own`, if given,
-    fixes which PDCs get their own index instead of counting `sales`."""
+    """A smoothed monthly market index for each PDC, relative to its first month, where a PDC under
+    `min_sales` takes its region's index. `own`, if given, fixes which PDCs get their own index.
+    """
     months = _month_range(sales) if months is None else months
     counts = sales.pdc_name.value_counts()
     own = set(counts[counts >= min_sales].index) if own is None else set(own)
@@ -83,11 +78,10 @@ def target(sales: pd.DataFrame, index: pd.DataFrame) -> pd.Series:
 
 
 def crossfit_index(train: pd.DataFrame, test: pd.DataFrame, min_sales: int, k: int = 5, seed: int = 0) -> pd.Series:
-    """The valuation index for test sales: split them into k folds at random; each fold's index comes from the
-    training sales plus the other folds' test sales, so no sale's own price enters its own index. A sale's fold
-    comes from a hash of its identity (property and month, salted by `seed`), so row order doesn't matter.
-    Which PDCs get their own index is decided on the training sales alone, as for the training target, so the
-    test-year term is on the same scale."""
+    """The valuation index for test sales, built in k folds so no sale's own price enters its own index.
+    Folds come from a hash of each sale's identity, and which PDCs get their own index is decided on
+    training sales alone.
+    """
     key = test.property_id.astype(str) + "|" + pd.to_datetime(test.sale_month).dt.strftime("%Y-%m") + f"|{seed}"
     fold = (pd.util.hash_pandas_object(key, index=False).to_numpy() % np.uint64(k)).astype(int)
     months = _month_range(train, test)
@@ -151,9 +145,10 @@ def _stage2_prediction(model: Baseline, z: pd.DataFrame) -> pd.Series:
 
 
 def fit_baseline(train: pd.DataFrame, y_star: pd.Series, zips: pd.DataFrame, components: list[str]) -> Baseline:
-    """Stage 1 (house + zip effects) on the time-adjusted price, stage 2 (zip effects on components + PDC), and
-    each zip's effect pulled toward stage 2's prediction by weight tau^2 / (tau^2 + se^2) (0 without an SE).
-    A zip with an effect but no components is pulled toward its PDC's mean instead."""
+    """Stage 1 and stage 2 on the time-adjusted price, with each zip's effect pulled toward stage 2's
+    prediction by tau^2 / (tau^2 + se^2). A zip with no components is pulled toward its PDC's mean
+    instead.
+    """
     s1 = fit_stage1(train.assign(log_price=y_star), blocks={"house", "location"})
     z = s1.zip_effects.merge(zips, on="zip_code", how="left")
     s2 = fit_stage2(z, components)

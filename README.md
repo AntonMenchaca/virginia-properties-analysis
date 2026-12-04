@@ -311,7 +311,9 @@ How growth is measured:
 The notebook also compares the median-based answers with the hedonic index, shows each region's
 year-by-year path, tests whether counties moved apart over time with an SVD checked against simulated
 sampling noise (no shared pattern of 10% or more), compares the results with FHFA and Zillow, and ends with a summary of what
-Phase 6 settled.
+Phase 6 settled. The noise baseline resamples each cell around its own median (`rents.sampling_null`)
+rather than shuffling columns: differencing ties neighboring columns together, so a shuffled baseline sits
+too low and lets noise pass for shared timing.
 
 ### 9. What drives prices
 

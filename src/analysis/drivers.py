@@ -1,10 +1,7 @@
 """What drives prices, for Phase 7 (notebooks/07_drivers.ipynb).
 
-Two stages. Stage 1, one row per sale: log price = house features + zip effect + sale-month effect. Its R² is
-split between those three blocks (house, location, time) by Shapley values, which average each block's added R²
-over every order the blocks could enter, so what two blocks explain together (without zip effects, a home's
-features partly stand in for where it is) is shared rather than credited to whichever block comes first. Stage 2 (one row per zip) then explains the zip effects
-with neighborhood traits from the ACS, at the level where the ACS actually varies.
+Stage 1 splits each sale's log price between house, location and time by Shapley values, and stage 2 explains
+the zip effects with ACS neighborhood traits.
 """
 
 from dataclasses import dataclass
@@ -46,12 +43,10 @@ def _time_dummies(df: pd.DataFrame, time: str) -> tuple[pd.DataFrame, list]:
 
 
 def fit_stage1(df: pd.DataFrame, blocks=BLOCKS, time: str = "month") -> Stage1Fit:
-    """Least squares of log price on the chosen blocks: "house" (the hedonic features), "location" (zip effects,
-    absorbed by demeaning within zip) and "time" (sale-month or sale-year effects).
-
-    A zip's effect is the zip mean of log price minus the house and time terms; its standard error is the
-    within-zip residual SD over the root of its sales, NaN with one sale or no spread (a zip is a single
-    cluster, so no clustered SE exists for its own effect)."""
+    """Least squares of log price on the chosen blocks: house features, zip effects (by demeaning within zip)
+    and sale-month or year effects. A zip's SE is its within-zip residual SD over root n, NaN with one
+    sale or no spread.
+    """
     blocks = frozenset(blocks)
     if not blocks <= set(BLOCKS):
         raise ValueError(f"unknown blocks {sorted(blocks - set(BLOCKS))}")
@@ -119,9 +114,9 @@ def block_r2(df: pd.DataFrame, time: str = "month") -> dict[frozenset[str], floa
 
 
 def shapley_shares(r2: dict[frozenset[str], float]) -> pd.DataFrame:
-    """Each block's Shapley share of the full R² (its added R² averaged over every order of entry), its own
-    contribution (what the full model loses without it) and the shared part (Shapley minus own). The Shapley
-    shares add up to the full R². `r2` must hold every subset of the blocks in its largest key."""
+    """Each block's Shapley share of the full R², its own contribution and the shared part, where the shares
+    add up to the full R². `r2` must hold every subset of the blocks.
+    """
     full = max(r2, key=len)
     p = len(full)
     rows = {}
@@ -176,9 +171,9 @@ def fill_missing(features: pd.DataFrame, groups: pd.Series, how: str) -> pd.Data
 
 
 def varimax(loadings: np.ndarray, max_iter: int = 500, tol: float = 1e-8) -> np.ndarray:
-    """Kaiser's varimax: the orthogonal rotation of the loadings that makes each column's squared loadings as
-    spread out as possible, so each feature loads mainly on one component (easier to name). It converges
-    linearly; at a relative tolerance of 1e-6 loadings can still be ~1e-3 off the optimum, hence 1e-8."""
+    """Kaiser's varimax rotation, so each feature loads mainly on one component and the components are easier
+    to name. The tolerance is 1e-8 because convergence is slow and 1e-6 can leave loadings ~1e-3 off.
+    """
     p, k = loadings.shape
     rotation, total = np.eye(k), 0.0
     for _ in range(max_iter):
@@ -200,9 +195,9 @@ class PCAResult:
 
 
 def fit_pca(X: pd.DataFrame, k: int, rotate: bool = False) -> PCAResult:
-    """Principal components of the standardized columns of X (population SD), keeping k. rotate=True applies
-    varimax to the loadings and reorders the rotated components by the variance they carry. Signs are fixed so
-    each component's largest-magnitude loading is positive, so a component means the same thing in every fit."""
+    """Principal components of the standardized columns of X, keeping k, optionally varimax-rotated and
+    reordered by variance. Signs are fixed so a component means the same thing in every fit.
+    """
     mean, sd = X.mean(), X.std(ddof=0)
     Z = ((X - mean) / sd).to_numpy(float)
     _, s, vt = np.linalg.svd(Z, full_matrices=False)
@@ -258,9 +253,9 @@ def wls(y: pd.Series, X: pd.DataFrame, w: pd.Series, clusters: pd.Series | None 
 
 
 def residual_tau(y, se, X: pd.DataFrame) -> float:
-    """How much the units truly differ beyond what X explains and beyond the noise in each estimate
-    (Paule-Mandel with covariates): the tau at which sum(w * r^2) equals the residual degrees of freedom, with
-    w = 1 / (se^2 + tau^2) and r the weighted fit's residuals at that tau. 0 when noise explains the scatter."""
+    """How much units truly differ beyond X and their own noise (Paule-Mandel with covariates). Returns 0
+    when noise explains the scatter.
+    """
     ya, s2, Xa = np.asarray(y, float), np.asarray(se, float) ** 2, X.to_numpy(float)
     dof = len(ya) - Xa.shape[1]
 
@@ -300,9 +295,9 @@ def _stage2_rows(zips: pd.DataFrame, components: list[str]) -> pd.DataFrame:
 
 def fit_stage2(zips: pd.DataFrame, components: list[str], group: str | None = "pdc_name",
                cluster: str | None = "county_fips") -> Stage2Fit:
-    """Zip effects (from stage 1) on neighborhood components plus group effects (PDC by default), weighted by
-    1 / (se^2 + tau^2): a noisy zip counts for less, but no zip counts for more than the true spread allows.
-    SEs are clustered by `cluster` (neighbouring zips share local conditions)."""
+    """Zip effects on neighborhood components plus group effects, weighted by 1 / (se^2 + tau^2). SEs are
+    clustered by `cluster`, since neighboring zips share local conditions.
+    """
     d = _stage2_rows(zips, components)
     X = _stage2_design(d, components, group)
     tau = residual_tau(d.effect, d.se, X)
@@ -315,9 +310,9 @@ LOCATION_WEIGHTS = ("sales", "precision")
 
 def location_split(zips: pd.DataFrame, components: list[str], group: str = "pdc_name",
                    weight: str = "sales") -> pd.DataFrame:
-    """Splits the spread of zip effects into "neighborhood" (the components), "group" (e.g. the PDC) by Shapley
-    values, plus "local": what neither explains (1 - R² of both). Rows sum to 1. weight "sales" weights each zip
-    by its sales, so the split describes sales' location effects; "precision" uses stage 2's weights."""
+    """Split the spread of zip effects into neighborhood, group (Shapley) and local (neither), summing to 1.
+    weight="sales" weights zips by sales, "precision" by stage 2's weights.
+    """
     if weight not in LOCATION_WEIGHTS:
         raise ValueError(f"weight must be one of {LOCATION_WEIGHTS}")
     d = _stage2_rows(zips, components)
@@ -345,9 +340,9 @@ class MetaFit:
 
 
 def meta_regression(counties: pd.DataFrame, predictors: list[str], cluster: str | None = "pdc_name") -> MetaFit:
-    """Each county's own 2020->2024 growth estimate (`own`, `own_se` from prices.shrunk_growth, never the shrunk
-    `growth`, which is pulled toward the PDC and would bias slopes on anything that varies by PDC), in log
-    growth, on the predictors. Weighted by 1 / (se^2 + tau^2), with tau the leftover spread between counties."""
+    """Each county's own 2020->2024 log growth on the predictors, weighted by 1 / (se^2 + tau^2). It uses the
+    own estimate, never the shrunk one, which is pulled toward the PDC and would bias the slopes.
+    """
     d = counties.dropna(subset=["own", "own_se", *predictors])
     y, se = np.log1p(d.own), d.own_se / (1 + d.own)
     X = pd.concat([pd.DataFrame({"const": 1.0}, index=d.index), d[predictors]], axis=1)
@@ -374,13 +369,10 @@ def _spline(x: np.ndarray, knots: np.ndarray) -> np.ndarray:
 
 
 def flexible_growth(df: pd.DataFrame, year_slopes: bool = False) -> tuple[float, float]:
-    """2020->2024 growth from a hedonic model with zip effects whose age and size effects are flexible: age in
-    bins (AGE_BINS) instead of age + age², log sqft as a natural cubic spline (knots at its 10th, 50th and 90th
-    percentiles) instead of a line. The other features are Phase 6's.
-
-    year_slopes=True also lets the age and size effects differ by year; growth is then the change for the
-    average 2020 home (the 2024 year term plus the 2024 interactions at that home's mean basis values).
-    SE clustered by zip, never below HC1."""
+    """2020->2024 growth from a hedonic model with age in bins and log sqft as a spline, instead of straight
+    lines. year_slopes=True lets those effects differ by year and reports growth for the average 2020
+    home.
+    """
     years = sorted(df.year.unique())
     if BASE_YEAR not in years or WINDOW[1] not in years:
         raise ValueError(f"growth {BASE_YEAR}-{WINDOW[1]} isn't identified: no sales in one of those years")
@@ -427,8 +419,9 @@ def flexible_growth(df: pd.DataFrame, year_slopes: bool = False) -> tuple[float,
 
 
 def _kalman(y: np.ndarray, h: np.ndarray, q: float):
-    """Local-level filter: level_t = level_t-1 + N(0, q); y_t = level_t + N(0, h_t). Diffuse start; a missing y
-    skips the update. Returns filtered and predicted means and variances, and the log likelihood."""
+    """Local-level Kalman filter with a diffuse start, skipping the update where y is missing. Returns
+    filtered and predicted means and variances, and the log likelihood.
+    """
     n = len(y)
     a, P, ap, Pp = (np.zeros(n) for _ in range(4))
     a_prev, P_prev, ll = 0.0, 1e7, 0.0
