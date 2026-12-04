@@ -62,8 +62,8 @@ export function colorFor(measure: Measure, value: number | null): string {
   return ramp(stopsFor(measure), position(measure, value));
 }
 
-/** A colour grayed and pulled partway toward the surface: still ordered by value, but it recedes. Gray rather
- * than a lighter shade, so it doesn't read as a lower value. Used for counties shown with their PDC's figure. */
+/** A colour grayed toward the surface for counties shown with their PDC's figure. Gray rather than lighter,
+ * so it doesn't read as a lower value. */
 export function muted(hex: string, surface: string): string {
   const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
   const max = Math.max(r, g, b);

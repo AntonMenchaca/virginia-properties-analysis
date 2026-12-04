@@ -1,9 +1,8 @@
 import type { Map as MapLibreMap, StyleSpecification } from "maplibre-gl";
 import { cssVar } from "../state/theme";
 
-// The basemap: OpenFreeMap's free OpenStreetMap vector tiles (no token). The style itself is inline, so the
-// map and our own layers load even if the tile server is slow or down; only these extra layers go blank.
-// Water sits above the county colours (lakes aren't land), roads above them too but faint, labels on top.
+// OpenFreeMap's OpenStreetMap tiles, with the style inline so our layers load even if the tile server is down.
+// Water and faint roads sit above the county colours, and labels on top.
 
 const TILES = "https://tiles.openfreemap.org/planet";
 const GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf";

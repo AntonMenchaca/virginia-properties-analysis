@@ -34,8 +34,8 @@ export function salesColors(sales: Sales, ps: PopulationSales, opts: SalesLayerO
   return saleFillColors(ps.rows, sales.columns.actual_price, predicted, opts.colorBy);
 }
 
-/** The sale dots, from binary attributes (no per-dot objects). Dots stay at least 3 px across; picking
- * uses a wider radius than the dot (set on the overlay). A picked index is a position in `ps.rows`. */
+/** The sale dots, from binary attributes with no per-dot objects, at least 3 px across. A picked index is a
+ * position in `ps.rows`. */
 export function salesLayer(ps: PopulationSales, colors: Uint8Array, colorKey: string): ScatterplotLayer {
   return new ScatterplotLayer({
     id: "sales",

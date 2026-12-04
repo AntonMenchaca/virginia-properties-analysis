@@ -10,7 +10,7 @@ interface Props {
   onClose: () => void;
 }
 
-/** The charts, sliding over from the right. Loaded on first open (Vega is large). Esc closes it. */
+/** The charts drawer, loaded on first open because Vega is large. Esc closes it. */
 export default function Drawer({ charts, population, onClose }: Props) {
   const close = useRef<HTMLButtonElement>(null);
 

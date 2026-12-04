@@ -1,11 +1,7 @@
-// Writes a tiny made-up dataset for the end-to-end test into e2e/fixtures/public/e2e-data/, in the same
-// formats src/build/export_web.py writes. Nothing here is real data. Run: node e2e/make-fixtures.mjs
+// Writes a tiny made-up dataset for the end-to-end test, in export_web.py's formats. Run: node e2e/make-fixtures.mjs
 //
-// Layout, chosen so the test can click the map's centre:
-// - 51001 "Alpha County" covers the centre of the statewide view; one Single Family sale (row 0) sits at
-//   the centre of Alpha, so after "show this county's sales" the map's centre is that sale.
-// - 51003 "Beta County" has no growth estimate of its own (shows its PDC's figure).
-// - 51005 "Gamma city" has no sale_detail file, so clicking its sale shows "details unavailable".
+// Alpha's one sale sits at the map's centre so the test can click it, Beta shows its PDC's figure, and Gamma
+// has no sale_detail file.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
