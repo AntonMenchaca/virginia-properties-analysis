@@ -1,8 +1,7 @@
 """The decision log: what each rule does, why, how its cutoff was chosen, and what it flagged.
 
-Built from the rule list plus three tables the build fills: clean.rules (counts per rule, written
-here), clean.rule_thresholds and clean.build_notes. Every number in the markdown comes from those
-tables, so the log can't drift from the data it describes.
+Every number comes from clean.rules, clean.rule_thresholds and clean.build_notes, so the log can't drift
+from the data.
 """
 
 import json

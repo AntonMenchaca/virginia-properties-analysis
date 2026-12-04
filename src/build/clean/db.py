@@ -1,7 +1,6 @@
 """Shared helpers for the clean schema in data/va.duckdb.
 
-The clean schema holds copies of the main tables with extra columns (flags, levels, and the
-values the rules judge). Main-schema tables are only ever read, never written.
+The clean schema holds copies of the main tables with extra rule columns; the main tables are only read.
 """
 
 import duckdb
@@ -23,8 +22,7 @@ KEYS: dict[str, list[str]] = {
 def load_spatial(con: duckdb.DuckDBPyConnection) -> None:
     """Load DuckDB's spatial extension with points read as (longitude, latitude).
 
-    DuckDB 2.0 makes the axis order an explicit choice (2.1 defaults to x/y). Every query here
-    builds points as ST_Point(longitude, latitude), so x/y is the only order that's right.
+    DuckDB 2.0 requires an explicit axis order, and every query here builds ST_Point(longitude, latitude).
     """
     con.install_extension("spatial")
     con.load_extension("spatial")
@@ -52,8 +50,7 @@ def add_column(
 ) -> None:
     """Add `column` to clean.<table>, filled from select_sql (the key columns plus `value`).
 
-    Rows select_sql doesn't return stay NULL. Keys match with IS NOT DISTINCT FROM, so a NULL key
-    (market_monthly.bedrooms = NULL means all bedroom counts) still finds its row.
+    Rows select_sql doesn't return stay NULL, and keys match with IS NOT DISTINCT FROM so a NULL key finds its row.
     """
     key_list = ", ".join(keys)
     n_dupes = con.execute(

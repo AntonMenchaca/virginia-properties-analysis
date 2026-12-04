@@ -1,9 +1,6 @@
-"""Helpers that turn a distribution into a cutoff. Each returns a number; the rules decide what to flag.
+"""Helpers that turn a distribution into a cutoff; the rules decide what to flag.
 
-- iqr_fences / grouped_iqr_fences: Tukey fences, Q1 - k*IQR and Q3 + k*IQR. Every rule uses
-  k = 3 ("far out"): a flag means implausible, not just unusual.
-- density_ratio_cutoff: the distance below which grouped pairs are much more common than chance.
-- permutation_k: the smallest group size that chance (shuffled data) almost never produces.
+Tukey fences use k = 3 everywhere, so a flag means implausible, not just unusual.
 """
 
 from collections import Counter
@@ -28,10 +25,7 @@ def grouped_iqr_fences(
 ) -> pd.DataFrame:
     """Fences per group; a group with fewer than min_n values takes its fallback group's fences.
 
-    fallback_cols is group_cols minus the narrowest key (usually county), i.e. the state-level
-    group with the same other keys. If the fallback group is also too small, lo/hi are NULL.
-    With no fallback_cols there is nothing to fall back on: a group under min_n gets NULL.
-    Returns one row per group: *group_cols, lo, hi, n, used_fallback.
+    Returns *group_cols, lo, hi, n, used_fallback, with NULL fences when the fallback is also too small.
     """
     groups, fallback = ", ".join(group_cols), ", ".join(fallback_cols)
     join = " AND ".join(f"g.{c} IS NOT DISTINCT FROM f.{c}" for c in fallback_cols) or "TRUE"
@@ -65,8 +59,8 @@ def grouped_iqr_fences(
 def density_ratio_cutoff(grouped: np.ndarray, baseline: np.ndarray, edges: np.ndarray, max_ratio: float = 2.0) -> float:
     """Left edge of the first bin from which the grouped/baseline share ratio stays at or below max_ratio.
 
-    Shares, not counts, so the two samples can differ in size. Bins empty in both are skipped; a
-    bin with grouped pairs but no baseline pairs counts as above the ratio.
+    Shares, not counts, so the samples can differ in size; a bin with grouped pairs but no baseline pairs
+    counts as above the ratio.
     """
     g, _ = np.histogram(grouped, bins=edges)
     b, _ = np.histogram(baseline, bins=edges)

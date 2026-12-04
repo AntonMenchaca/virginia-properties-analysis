@@ -1,18 +1,7 @@
 """Sale price vs. assessed value: pairing each sale with an assessment, and flagging ratio outliers.
 
-County assessors screen out non-market sales with the same idea (a sales-ratio study): a sale far
-above or below its assessed value is suspect. The fences are Tukey fences on ln(price / assessment),
-computed per county x sale year x assessment offset, because the two pairings sit at different
-levels (a prior-year assessment lags one more year of appreciation).
-
-Only sales of houses known to be older are judged. A house built in the sale year or the year
-before was usually assessed before it existed, so the assessment values only the lot: of the 11,437
-in-scope 2020-2024 sales at 3x their assessment or more, 65% were new construction, 26% older homes
-and 9% of unknown age (median price $557k, median assessment $92k). Sales with no build year are
-skipped too: in Chesterfield County, 185 of 191 sales at 3x+ in 2024 had no build year and a single
-lot-valued assessment ($65k-$95k) in new subdivisions, and no other field (listing tags, first
-assessment year) tells new from old reliably. Skipped sales get NULL ("can't judge"), stay out of the
-fences, and assessment_ratio_not_judged says why.
+Only homes known to be older are judged, since a new home's assessment often values only the lot (see
+the README).
 """
 
 import json
@@ -36,8 +25,7 @@ NO_FENCES = f"no fences: fewer than {MIN_GROUP_N} sales statewide for this year 
 def pair_assessments(con: duckdb.DuckDBPyConnection) -> None:
     """Pair each sale with its sale-year assessment, else the prior year's; never a later year.
 
-    A later assessment may already reflect this sale's price, which would make the ratio circular.
-    Assessments of 0 or less count as missing.
+    A later assessment may already reflect this sale's price, and assessments of 0 or less count as missing.
     """
     pairing = f"""
         SELECT s.property_id, s.sale_date,
@@ -68,9 +56,8 @@ def pair_assessments(con: duckdb.DuckDBPyConnection) -> None:
 def threshold_population_sql() -> str:
     """Rows the fences are computed from: clean, in-scope, known older houses, outside any same date + price + zip group.
 
-    Multi-parcel detection uses this flag, so it can't be used here. Leaving out every sale that
-    shares a date, price and zip with another is the conservative stand-in: bundled deeds would
-    otherwise widen the fences.
+    The multi-parcel flag isn't built yet, so every shared date + price + zip is left out instead; bundled
+    deeds would otherwise widen the fences.
     """
     return f"""
         WITH same_price AS (

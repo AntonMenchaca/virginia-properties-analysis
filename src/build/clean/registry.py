@@ -1,7 +1,7 @@
 """The Rule definition, and checks that every rule is complete and runs in a valid order.
 
-Each rule adds one column to a clean table. Its reason, threshold and phases are what the
-decision log prints, so they're required, not optional documentation.
+Each rule adds one column, and its reason, threshold and phases are required because the decision log
+prints them.
 """
 
 from collections.abc import Callable

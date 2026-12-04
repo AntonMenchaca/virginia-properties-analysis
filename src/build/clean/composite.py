@@ -1,8 +1,6 @@
 """is_market_sale: one column an analysis can filter on to get arm's-length, single-parcel sales.
 
-TRUE when every exclusion flag is FALSE or NULL. NULL means a rule couldn't judge the sale (no
-assessment, no square footage), which is not evidence against it. Informational flags (a quick
-resale is a real market sale) are left out of the list by the caller.
+TRUE when every exclusion flag is FALSE or NULL, since NULL means a rule couldn't judge the sale.
 """
 
 import duckdb

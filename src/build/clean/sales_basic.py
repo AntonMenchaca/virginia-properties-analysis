@@ -1,7 +1,6 @@
 """Sale flags that need no data-derived threshold: scope, price, dates, resales, duplicate sales.
 
-Every cutoff here is fixed and stated with its reason. The data-derived rules (assessment
-ratio, multi-parcel deeds, price per sqft) build on these columns.
+Every cutoff here is fixed and stated with its reason.
 """
 
 import duckdb

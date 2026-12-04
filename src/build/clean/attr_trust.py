@@ -1,27 +1,7 @@
 """Attribute trust: whether a property's current attributes describe the home as it was when it sold.
 
-RentCast's bedrooms, year built and square footage are today's values. A sale years ago may have
-been of a smaller or older house. Three levels:
-
-- contradicted: the home was built after the sale; or its own listing just before the sale shows a
-  bedroom count two or more away from the record; or its improvements value jumped after the sale by
-  more than its county's normal growth for the same pair of assessment years (an addition or a rebuild).
-- confirmed: not contradicted, and either its listing matches (bedrooms and year built, where both
-  sides have a value) or its improvements growth is inside the county's normal band.
-
-A listing one bedroom off the record is set aside (neither contradicts nor confirms): that gap is how
-listings and county records count rooms differently (a den, a basement room), not a change. Its
-share is flat across sale years 2020-2024, where a change after the sale would grow with time.
-- no_contrary_evidence: everything else.
-
-Contradicting evidence wins over confirming evidence. Square footage is never compared: listing and
-county square footage agree within 5% only 57% of the time, even on a property's latest sale.
-
-The growth check judges only homes known to be older. A home built in the sale year or the year
-before (or of unknown age) may have been assessed half-built before the sale, so a jump to its
-first full assessment says nothing about a change after the sale. Among in-scope 2020-2024 sales
-with assessments on both sides, 16.5% of homes built in the sale year or the year before more than
-doubled their improvements value, against 4.1% of older homes.
+Levels are contradicted, confirmed or no_contrary_evidence, checked against the sale's own listing and the
+assessed improvements value; the README gives each level's rule and evidence.
 """
 
 import json
@@ -39,9 +19,7 @@ GROUP_COLS = ["county_fips_final", "impr_before_year", "impr_after_year"]
 PAIR_COLS = ["impr_before_year", "impr_after_year"]
 SENSITIVITY_K = (1.5, 3.0)
 NO_FENCES = f"no fences: fewer than {MIN_GROUP_N} sales statewide for this year pair; not judged"
-# A listing one bedroom off the record is set aside, not a contradiction: the +1 and -1 shares don't
-# grow with time since the sale (a real change would), and +1 (the record has fewer, i.e. a bedroom
-# removed) is the common direction. See the listing_bedrooms_gap build note.
+# A one-bedroom gap is a counting difference, not a change: its share doesn't grow with time since the sale.
 BEDROOM_GAP_TOLERANCE = 1
 
 

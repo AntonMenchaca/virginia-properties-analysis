@@ -1,15 +1,6 @@
 """Area-level tables: sale listings, zip-level market history and Census ACS estimates.
 
-- listings_sale gets the same period labels as sales, on listed_date.
-- market_monthly: a zip's monthly average rent is noisy when few listings back it. Rental rows under
-  30 listings are flagged thin. That count is a convention, not derived: noise falls steadily with the
-  listing count and never levels off, so no count is "enough" (the noise curve is recorded as
-  evidence). Separately, a series can jump in level when RentCast's sources change (July 2021,
-  March 2023), however many listings back it: flag_rent_break marks the month a series' rent or
-  listing count moved far more than is normal for a cell its size, so growth isn't measured across
-  it. Sale statistics only exist from January 2024, so sale rows are flagged as covering that window.
-- acs: each estimate gets its coefficient of variation and a reliability level, and estimates at a
-  published limit ("250,000+", "1939-") are flagged.
+Rent cells get thin and break flags, and ACS estimates get a reliability level; the README explains both.
 """
 
 import json

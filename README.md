@@ -160,6 +160,84 @@ uv run python -m src.build.build_clean
 
 `src/build/clean_evidence.ipynb` derives each data-driven cutoff step by step, with plots.
 
+#### How each rule works
+
+Fences are Tukey fences (Q1 − k·IQR, Q3 + k·IQR) on log values, and every rule uses k = 3 ("far out"), so a
+flag means implausible, not just unusual.
+
+- **County from coordinates** (`clean/properties.py`):
+  - Each property's county is the Census TIGER boundary its point falls inside. RentCast's county is used
+    only when the point is in no boundary.
+  - RentCast disagrees about 1.5% of the time, and its disagreements follow the mailing city. For example,
+    Richmond city homes are labeled Richmond County, about 70 km away. The zip's primary county is worse,
+    disagreeing about 11% of the time.
+  - `flag_county_mismatch` keeps every disagreement visible.
+  - TIGER (NAD83) and RentCast (WGS84) differ by under 2 m in Virginia, so points are compared as-is.
+    Distances use Virginia Lambert (EPSG:3968), in meters.
+- **Duplicate records** (`clean/properties.py`):
+  - The same house is sometimes stored under two ids that differ only in the city name ("Ashburn" vs
+    "Brambleton"), so records are grouped by street line, unit and zip.
+  - The record kept is the one with the most attributes, then one with an assessment, then one with a
+    listing, then the smallest id.
+  - A unit is a whole word such as Unit, Apt, Lot or Ste, or "#", found anywhere before the city. That
+    keeps "Lot 43" and "Lot 44" apart, while Sterling and Floyd don't count as units.
+- **Bedrooms:** more than 10 bedrooms is flagged only below 100 sqft per bedroom.
+  - The smallest habitable room is 70 sqft (IRC R304.1), and a home also needs a kitchen, bathrooms and halls.
+  - Among 11+ bedroom records, nothing falls between 80 and 183 sqft per bedroom. Below that gap are
+    errors like 482 bedrooms in 482 sqft.
+- **Sale price vs assessment** (`clean/assessment.py`):
+  - Each sale is paired with its sale-year assessment, else the prior year's. A later assessment may already
+    reflect the sale.
+  - Fences are computed per county × sale year × which assessment year was used, since a prior-year
+    assessment lags one more year of appreciation.
+  - Only homes known to be older are judged. Of 11,437 in-scope 2020–2024 sales at 3× their assessment or
+    more, 65% were new construction, whose assessment values only the lot.
+  - Homes with no build year are skipped too: in Chesterfield 2024, 185 of 191 sales at 3×+ had no build
+    year and a lot-only assessment.
+  - The fences leave out every sale that shares a date, price and zip with another, since bundled deeds
+    would widen them.
+- **Multi-parcel deeds** (`clean/multi_parcel.py`):
+  - A group is sales with the same date, price and zip.
+  - A group is flagged when every member is within D m of another member. D is where grouped-pair
+    distances stop being more than twice as common as random same-zip, same-day pairs.
+  - A group is also flagged at k or more members, whatever the distance. k is the smallest size that 200
+    price shuffles almost never build.
+  - The shuffle counts each transaction (date + price + zip) once. Shuffling rows instead treated a
+    200-parcel deal as 200 independent sales, so chance rebuilt it and pushed k to 195.
+  - Either way, a group is cleared when every member has evidence it sold on its own: its own listing near
+    the price, or a normal ratio to its own assessment.
+  - The listing-ratio fences use 2020–2024 sales only, because a 2025 sale can only match a slow-selling
+    2024 listing.
+- **Price per sqft** (`clean/ppsf.py`):
+  - Fences are computed per county × property type × sale year.
+  - A thin group first falls back to the county's own pooled 2020–2024 sales, shifted to the target year by
+    the statewide median. A county's own other years reproduce its fences far better than statewide
+    fences do (median error 0.12 vs 0.86 in log units).
+  - Next it falls back to statewide type × year fences, or it isn't judged.
+  - Only in-scope sales with a real price and date and a plausible size are judged, which excludes
+    duplicates and multi-parcel rows.
+- **Attribute trust** (`clean/attr_trust.py`): whether today's attributes describe the home at its sale.
+  - **contradicted:** built after the sale; or its listing shows bedrooms two or more away from the record;
+    or the improvements value jumped after the sale by more than the county's normal for the same years.
+  - **confirmed:** its listing matches, or its improvements growth is normal.
+  - **no_contrary_evidence:** everything else.
+  - Contradicting evidence wins.
+  - A one-bedroom gap is set aside: its share doesn't grow with time since the sale, so it's a counting
+    difference such as a den, not a change.
+  - Square footage is never compared, because listing and county sqft agree within 5% only 57% of the time.
+  - The growth check judges only homes known to be older. 16.5% of homes built in the sale year or the year
+    before more than doubled their improvements value, against 4.1% of older homes.
+- **Rents and ACS** (`clean/area.py`):
+  - A rental cell under 30 listings is flagged thin. That's a convention, since noise falls steadily with
+    the count and never levels off.
+  - `flag_rent_break` marks a month whose rent or listing count moved far more than is normal for a cell
+    its size (RentCast source changes, July 2021 and March 2023).
+  - Each ACS estimate gets its coefficient of variation and a reliability level, and values at a published
+    limit ("250,000+") are flagged.
+- **`is_market_sale`** (`clean/composite.py`): TRUE when every exclusion flag is FALSE or NULL, since NULL
+  means a rule couldn't judge the sale, which is not evidence against it. Informational flags, such as a
+  quick resale, aren't exclusions.
+
 ### 7. Exploratory analysis (distributions)
 
 `notebooks/05_eda_kde.ipynb` looks at the shape of the data before any modeling: how prices and

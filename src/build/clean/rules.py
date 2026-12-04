@@ -1,10 +1,6 @@
 """Every cleaning rule, in the order the build applies them.
 
-Each rule names one output column. Where one function adds several columns, the first rule runs
-it and the rules after it depend on that rule and do nothing themselves. Rules that need a
-data-derived cutoff (D, k, the rent-break fences) derive it inside apply, so the cutoff always comes from this build's
-data. The county columns and their evidence notes come from build_clean (they need the TIGER
-shapes) before any rule runs.
+When one function adds several columns, the first rule runs it and the rest only depend on it.
 """
 
 from src.build.clean import (

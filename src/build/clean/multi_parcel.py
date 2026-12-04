@@ -1,20 +1,7 @@
 """Multi-parcel deeds: one deed recorded across several parcels, each row carrying the full price.
 
-A group is a set of sales with the same sale date, price and zip (duplicate records removed).
-Most size-2 groups are neighboring parcels; random same-zip, same-date pairs at different prices
-sit kilometers apart. So:
-
-1. A group whose members all sit within D meters of another member is flagged. D is where
-   grouped-pair distances stop being much more common than the random-pair baseline.
-2. A group of size k or more is flagged regardless of distance (portfolio deals). k is the smallest
-   size that chance almost never produces: each transaction (one date + price + zip) counts once,
-   and prices are shuffled among transactions within zip x month. Shuffling individual rows
-   instead would treat a 200-parcel deal as 200 independent sales; the largest deals are 51-95% of
-   their zip's sales that month, so the shuffle rebuilt them and pushed k to 195.
-3. Either way, a group isn't flagged when every member shows evidence it sold on its own (its own
-   listing near the sale price, or a normal ratio to its own assessment): then each row's price is
-   that parcel's price, which is what the flag protects. This applies at every size.
-4. Far-apart small groups are coincidences and aren't flagged.
+Same date + price + zip groups are flagged within D meters or at k+ members, unless every member sold on
+its own (see the README for D and k).
 """
 
 import json
@@ -98,8 +85,7 @@ def grouped_pair_distances(con: duckdb.DuckDBPyConnection) -> np.ndarray:
 def baseline_pair_distances(con: duckdb.DuckDBPyConnection, n: int, seed: int = SEED) -> np.ndarray:
     """What "same zip, same day" looks like by chance: pairs of ungrouped sales (different prices).
 
-    One pair per zip x date cell (the two sales ranked first by a seeded hash), then n pairs taken
-    in seeded-hash order, so the sample is the same on every run.
+    One pair per zip x date cell, chosen by a seeded hash, so the sample is the same on every run.
     """
     rows = con.execute(f"""
         WITH ranked AS (
@@ -144,9 +130,8 @@ def observed_group_sizes(con: duckdb.DuckDBPyConnection) -> Counter[int]:
 def chance_group_sizes(con: duckdb.DuckDBPyConnection, n_perm: int = N_PERMUTATIONS, seed: int = SEED) -> list[Counter[int]]:
     """Group sizes chance produces in each of n_perm shuffles, counting each transaction once.
 
-    A transaction is one (date, price, zip). Prices are shuffled among the transactions of each
-    zip x month, so a group in a shuffle can only come from independent transactions that happen to
-    share a price and a day.
+    Prices are shuffled among the (date, price, zip) transactions of each zip x month, so a shuffled group
+    only forms when independent transactions happen to share a price and a day.
     """
     tx = con.execute("""
         SELECT zip_code, epoch_ms(sale_date)::BIGINT AS day, sale_price,
@@ -209,9 +194,8 @@ def add_separate_sale_evidence(con: duckdb.DuckDBPyConnection) -> None:
 
 def _list_ratio_values(con: duckdb.DuckDBPyConnection) -> np.ndarray:
     """ln(sale / list price) of the sales the list-ratio fences are computed from."""
-    # Ordinary sales: in scope, in the population, not in any group, with a listing, sold 2020-2024.
-    # Listings were pulled for 2020-2024, so a 2025 sale can only match a 2024 listing: a slow-selling
-    # subset (median 80 days on market vs 41-46) that would skew the fences.
+    # Ungrouped in-scope sales with a listing, sold 2020-2024: a 2025 sale can only match a slow-selling
+    # 2024 listing, which would skew the fences.
     return np.array([r[0] for r in con.execute(f"""
         SELECT ln(s.sale_to_list_ratio)
         FROM {CLEAN}.sales AS s JOIN mp_population AS p USING (property_id, sale_date)

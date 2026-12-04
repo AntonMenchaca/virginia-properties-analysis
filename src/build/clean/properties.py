@@ -1,19 +1,7 @@
 """Columns added to clean.properties.
 
-County from coordinates: every property has coordinates, so its county is the Census county
-boundary the point falls inside. RentCast's own county is used only when the point is in no
-boundary. When both exist, RentCast's county disagrees about 1.5% of the time, and the
-disagreements follow the mailing-address city, not the location: houses with a "Lynchburg"
-address in Campbell County are labeled Lynchburg city, and houses in Richmond city are labeled
-Richmond County, about 70 km away. Virginia's independent cities are separate jurisdictions from the
-counties around them, so the point decides. flag_county_mismatch keeps every disagreement
-visible, and the build notes record the evidence (distances, top city/county pairs).
-
-The zip's primary county isn't used either: it disagrees with RentCast's county about 11% of the time.
-
-Coordinates: TIGER is NAD83 (EPSG:4269) and RentCast is WGS84 (EPSG:4326). They differ by
-under 2 m in Virginia, so points are compared as-is. Distances are measured in Virginia
-Lambert (EPSG:3968), whose unit is meters.
+County from coordinates, duplicate records and implausible attributes; the README has the evidence
+for each.
 """
 
 import json
@@ -27,21 +15,16 @@ from src.config import VA_STATE_FIPS
 VA_LAMBERT = "EPSG:3968"
 TOP_PAIRS = 10
 
-# The unit is the first of these whole words (or "#") plus the token after it, found anywhere
-# before the city and "VA zip" segments, so "Lot 43" and "Lot 44" stay apart even when RentCast
-# splits the street mid-name ("7350 Route, 29 Unit T2"). Whole words only, and the city is never
-# searched: Sterling and Floyd start with "Ste" and "Fl" but aren't units.
+# A unit is one of these whole words (or "#") plus the next token, searched only before the city, so
+# "Lot 43" and "Lot 44" stay apart and Sterling isn't read as "Ste".
 UNIT_PATTERN = r"(?i)(\b(unit|apt|lot|ste|suite|bldg|fl)\b|#)\s*[^,\s]+"
 # Duplicates should sit at the same spot; members farther than this from the kept record are
 # counted in the build notes as possible false matches.
 DUPLICATE_FAR_M = 50
 # Fixed plausibility bounds (not data-derived): values outside are almost certainly data errors.
 SQFT_MIN, SQFT_MAX = 200, 15_000
-# More than 10 bedrooms is rare but real in big houses; it's impossible only when the floor area can't
-# hold them. Building codes set 70 sqft as the smallest habitable room (IRC R304.1), and a home also
-# needs a kitchen, bathrooms and halls, so under 100 sqft per bedroom can't be right. Among in-scope
-# 11+ bedroom records nothing falls between 80 and 183 sqft per bedroom: below the gap are values like
-# 482 bedrooms in 482 sqft (the square footage copied into bedrooms); above it, large houses.
+# Over 10 bedrooms is flagged only below 100 sqft per bedroom, since the smallest legal room is 70 sqft
+# (IRC R304.1) and a home needs more than bedrooms.
 BEDROOMS_MAX = 10
 MIN_SQFT_PER_BEDROOM = 100
 # 2026 is the year of the pull, so later years haven't happened; Jamestown (1607) was the first
@@ -96,9 +79,8 @@ def record_county_evidence(con: duckdb.DuckDBPyConnection) -> None:
     record_note(con, "county_coords_agreement", "" if agreement is None else f"{agreement:.6f}")
     record_note(con, "county_coords_no_polygon", str(no_polygon))
 
-    # How far each mismatched point sits from the county RentCast named. Coordinate jitter would
-    # put points just across a line; points deep inside another county mean the label is wrong.
-    # Project the 133 polygons once, not once per mismatched point.
+    # Distance from each mismatched point to RentCast's county: jitter lands just across a line, a wrong
+    # label lands deep inside another county. The 133 polygons are projected once, not per point.
     con.execute(f"""
         CREATE TEMP TABLE county_shapes_m AS
         SELECT geoid, name, ST_Transform(geom, 'EPSG:4269', '{VA_LAMBERT}', always_xy := true) AS geom_m
@@ -135,11 +117,8 @@ def record_county_evidence(con: duckdb.DuckDBPyConnection) -> None:
 def add_duplicate_records(con: duckdb.DuckDBPyConnection) -> None:
     """Flag every record that repeats another record's street line, unit and zip.
 
-    RentCast sometimes stores one house under two ids that differ only in the city name
-    ("South, Chesterfield" vs "South Chesterfield", "Ashburn" vs "Brambleton"). Each group keeps
-    one record, ranked by: most non-null attributes, then has an assessment, then has a listing,
-    then the smallest id (so ties resolve the same way on every run). The others are flagged and
-    point to it through duplicate_of. Records with no address or zip can't be grouped: NULL.
+    Each group keeps its most complete record, the others point to it through duplicate_of, and records
+    with no address or zip get NULL.
     """
     load_spatial(con)
     completeness = " + ".join(f"({c} IS NOT NULL)::INT" for c in COMPLETENESS_COLUMNS)

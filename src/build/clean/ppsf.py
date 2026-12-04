@@ -1,22 +1,7 @@
 """Price per square foot: flagging sales whose price is implausible for their size.
 
-Fences are Tukey fences on ln(price per sqft), computed per county x property type x sale year,
-because price levels differ by place, by type (a condo's ppsf is not a house's) and by year. A
-group with too few sales falls back, in order, to:
-
-1. the same county and type with 2020-2024 pooled: each sale is measured against the statewide
-   type x year median (only years where that median rests on 30+ sales), and the fences are shifted
-   back to the target year's median. A county's own other years reproduce its own fences far better
-   than the state does (median fence error 0.12 vs 0.86 in ln units, tested on groups that have
-   their own), and the statewide fences sit at the statewide price level, so they flagged ordinary
-   sales in cheap rural counties;
-2. the statewide property type x year fences;
-3. nothing: the sale isn't judged (mostly Condo and Townhouse sales before 2000).
-
-Only sales whose price and size both mean something are judged, and only those set the fences:
-in scope, a real (not missing or nominal) price, a real date, not a duplicate sale, not a
-multi-parcel row (its price is the whole deed's), and a plausible square footage. Every other sale
-gets NULL ("can't judge"); price_per_sqft itself is still stored wherever sqft is positive.
+Fences are per county x type x year, and a thin group falls back to the county's pooled years, then to
+statewide fences (see the README).
 """
 
 import json
