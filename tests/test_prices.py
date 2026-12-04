@@ -157,8 +157,9 @@ REGIONS = pd.DataFrame([
 
 def synthetic_sales(rate: float = 0.05, size_shift_2024: float = 0.0, n: int = 4000, seed: int = 0,
                     county: str = "51003", years=range(2020, 2025), noise: float = 0.05) -> pd.DataFrame:
-    """Sales whose log price is (year - 2020) * ln(1 + rate) + 0.8 * log_sqft + a zip effect + noise. The other
-    features are random and don't affect price. In 2024, homes are `size_shift_2024` larger in log sqft."""
+    """Sales whose log price is (year - 2020) * ln(1 + rate) + 0.8 * log_sqft + a zip effect + noise, other
+    features random. In 2024 homes are `size_shift_2024` larger in log sqft.
+    """
     rng = np.random.default_rng(seed)
     year = rng.choice(list(years), n)
     zip_code = rng.choice(["z1", "z2", "z3", "z4", "z5"], n)

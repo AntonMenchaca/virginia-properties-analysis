@@ -171,10 +171,8 @@ def two_markets(extra_small_county_years=(2021, 2023)):
 
 
 def test_small_group_uses_its_county_other_years(con):
-    # 51003 has 5 sales in 2022, too few for its own fences, but 35 across 2020-2024. Measured against
-    # the statewide median each year, it sells ~50% below the state, so its fences sit around $100:
-    # its ordinary $100 sales pass (the statewide fences, centered on $200, would flag them), and a
-    # $1,000 sale is flagged.
+    # 51003 is too thin in 2022 but pools to fences around $100, so its $100 sales pass (statewide fences
+    # would flag them) and a $1,000 sale is flagged.
     props, sales = two_markets()
     add_sale(props, sales, "odd", 2_000_000, county="51003")  # $1,000 / sqft
     build(con, props, sales)
@@ -204,9 +202,8 @@ def test_fence_source_note_recorded(con):
 
 
 def test_thin_statewide_years_dont_feed_the_pool(con):
-    # 2020's statewide group is only 51003's own 25 sales, so its "statewide median" is 51003 itself
-    # and would make the county look like the state. That year is left out of the pool, leaving
-    # 15 + 5 = 20 sales: too few, so 2022 falls back to the state.
+    # 2020's statewide median is just 51003's own sales, so that year is left out of the pool. The 20
+    # sales left are too few, so 2022 falls back to the state.
     props, sales = two_markets(extra_small_county_years=(2021,))
     p, s = county_group(25, "51003", ppsf=100, start=300, day=date(2020, 6, 1)); props += p; sales += s
     build(con, props, sales)

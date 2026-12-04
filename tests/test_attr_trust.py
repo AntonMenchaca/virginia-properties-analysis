@@ -15,10 +15,8 @@ SALE_DAY = date(2022, 6, 1)
 
 
 class Scenario:
-    """Made-up homes sold in 2022, with assessments in 2022 and 2024, plus a background of 40 homes.
-
-    The background gives the growth fences something to be computed from: 40 older homes in county
-    51001 whose improvements value grew about 5% between the 2022 and 2024 assessments.
+    """Made-up homes sold in 2022, assessed in 2022 and 2024. A background of 40 older homes growing about 5%
+    gives the growth fences something to be computed from.
     """
 
     def __init__(self):

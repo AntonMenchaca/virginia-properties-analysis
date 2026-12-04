@@ -26,11 +26,9 @@ def north(meters: float) -> float:
 
 
 class Scenario:
-    """Made-up properties, sales, assessments and listings, plus a background of 40 ordinary sales.
-
-    The background gives the assessment-ratio and sale-to-list fences something to be computed from:
-    each background sale has its own zip and price (never grouped), sells near 1.1x its assessment,
-    and near its list price.
+    """Made-up properties, sales, assessments and listings, plus 40 ordinary background sales. The background
+    never groups and sells near 1.1x its assessment and near its list price, so the fences have something
+    to be computed from.
     """
 
     def __init__(self):
@@ -229,9 +227,8 @@ def test_derive_size_cutoff_finds_portfolio_size(spatial_con):
     from src.build.clean.multi_parcel import derive_size_cutoff
 
     s = Scenario()
-    # One 14-parcel deal among ordinary sales spread over the month. The shuffle moves prices between
-    # days within a zip x month, so it breaks groups only when the cell's sales fall on different days
-    # (true of real zip-months); chance then almost never rebuilds 14 identical prices on one day.
+    # One 14-parcel deal among sales spread over the month: the shuffle only breaks groups across days,
+    # and chance almost never rebuilds 14 identical prices on one day.
     for i in range(14):
         s.add(f"lot-{i}", 6_000_000, lat=north(220 * i))
     for i in range(40):
@@ -280,10 +277,8 @@ def test_large_group_with_partial_evidence_flagged(spatial_con):
 
 
 def test_flag_sensitivity_recorded(spatial_con):
-    # Built with D = 200 m and k = 10. Each case is flagged at a different set of cutoffs:
-    #   near pair, 40 m apart (one parcel is Land, out of scope): flagged at D/2, D and 2D
-    #   mid pair, 300 m apart: only at 2D (400 m)
-    #   nine parcels 1 km apart: only at k - 1 (9)
+    # With D = 200 m and k = 10: a 40 m pair is flagged at every D, a 300 m pair only at 2D, and nine
+    # parcels 1 km apart only at k - 1.
     s = Scenario()
     s.add("near-house", 410_000, zip_code="23001")
     s.add("near-lot", 410_000, zip_code="23001", lat=north(40), property_type="Land")

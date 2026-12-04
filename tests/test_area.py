@@ -138,10 +138,9 @@ def test_thin_cell_sensitivity_recorded(con):
 
 
 class Rents:
-    """Made-up rental series. The background (40 zips, all bedrooms, 50 listings, 2022) wobbles by a
-    fixed 0.02 log step each month and its listing count alternates 50/52, so its fences are about
-    +/-0.14 for rent and +/-0.27 for listing count (band 30-99). Bedroom-split background wobbles
-    by 0.005, giving fences of about +/-0.035."""
+    """Made-up rental series with a background that wobbles by a fixed log step each month. That puts the
+    fences at about +/-0.14 for rent and +/-0.27 for listing count (+/-0.035 for bedroom splits).
+    """
 
     def __init__(self, split_background=False):
         self.rows = []

@@ -477,7 +477,8 @@ def test_location_split_sales_weights_use_sales():
 
 def county_table(seed: int, slopes=(0.05, -0.03), tau: float = 0.03, n: int = 130) -> pd.DataFrame:
     """Counties whose true log growth is 0.35 + slopes . (x1, x2) + spread tau, estimated with noise own_se.
-    `own` and `own_se` are in growth units, as prices.shrunk_growth reports them."""
+    `own` and `own_se` are in growth units, as prices.shrunk_growth reports them.
+    """
     rng = np.random.default_rng(seed)
     x1, x2 = rng.normal(size=n), rng.normal(size=n)
     se_log = rng.uniform(0.01, 0.2, n)
@@ -541,11 +542,10 @@ def test_meta_regression_weighting_beats_equal_weights():
 def flex_sales(n: int = 20000, seed: int = 0, growth: float = 0.30, new_premium: float = 0.30,
                age_step: float = -0.25, slope_2024: float = 0.8, min_age_2024: int = 10,
                centre: float = 7.4, size_shift_2024: float = 0.0) -> pd.DataFrame:
-    """Sales in 8 zips: log price = year effect (2020 -> 2024 log growth ln(1 + growth), linear in between) +
-    slope x (log_sqft - centre) (slope 0.8, or slope_2024 in 2024) + log(1 + new_premium) for homes under 10 +
-    log(1 + age_step) for homes 50+ + zip + noise. By default 2024 sells no homes under 10 (ages 10-100 against
-    0-100), so an age effect fitted with the wrong shape leaks into growth. 2024's homes are size_shift_2024
-    larger in log sqft."""
+    """Sales in 8 zips whose log price has a year trend, a size slope, a new-home premium and an age step.
+    2024 sells no homes under 10 and larger homes, so a wrongly shaped age or size effect leaks into
+    growth.
+    """
     rng = np.random.default_rng(seed)
     year = rng.integers(2020, 2025, n)
     zip_code = rng.choice([f"z{i}" for i in range(8)], n)
