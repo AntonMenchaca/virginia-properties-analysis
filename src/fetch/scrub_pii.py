@@ -1,18 +1,7 @@
 """Remove personal data and fields we don't keep from the cached RentCast responses.
 
-Run after every RentCast pull (the fetch modules also call it when they finish), so raw data on disk
-never keeps these fields. Each file is rewritten in place, in the client's format, so the cache-first
-client still finds it and never asks RentCast again. Every other field stays as received.
-
-Removed, and why:
-- /properties owner.names, owner.mailingAddress: who owns the home and where they get mail. Personal
-  data, and no step uses it. owner.type (Individual / Organization) stays.
-- listings (sale, and long-term rental if pulled) listingAgent, listingOffice: agents' and brokerages'
-  names, emails, phones and websites. Personal data (many brokerages are named after a person), and no
-  step uses it.
-- listings builder (name, development, phone) and mlsNumber: not needed by any step, so not kept.
-
-Each run appends what it removed to data/raw/rentcast/pii_scrub_log.jsonl. A second run removes nothing.
+The fetch modules run it after every pull, and the README lists what's removed and why. Files are
+rewritten in place in the client's format, so the cache still finds them.
 
 Run: uv run python -m src.fetch.scrub_pii
 """

@@ -1,9 +1,7 @@
 """RentCast API client: cache-first, rate-limited, with retries.
 
-Every response is saved under data/raw/rentcast/ before it's returned, and any
-later request with the same endpoint and params is served from disk, so no call
-is paid for twice. Every call that goes over the network is appended to
-data/raw/rentcast/request_log.jsonl.
+Responses are cached under data/raw/rentcast/ so no call is paid for twice, and every network call is
+logged to request_log.jsonl.
 
 Usage:
     with RentCastClient(max_calls=30) as rc:
@@ -60,11 +58,9 @@ class RentCastClient:
         self._http.close()
 
     def get(self, endpoint: str, params: dict, refresh: bool = False) -> dict:
-        """Return the response envelope for one request, from cache if possible.
+        """Return one request's envelope (endpoint, params, status, total_count, data), from cache if possible.
 
-        The envelope holds endpoint, params, status, total_count, and
-        data (the parsed JSON body; None on a 404). refresh=True skips the cache
-        and overwrites it.
+        `data` is None on a 404, and refresh=True skips the cache and overwrites it.
         """
         params = {k: str(v) for k, v in sorted(params.items())}
         path = cache_path(endpoint, params)

@@ -1,8 +1,7 @@
 """Pull RentCast /markets stats for every Virginia zip.
 
-/markets requires a zipCode, so this loops over data/reference/va_zips.csv (built by
-src.build.build_zip_list), skipping NC/TN ZCTAs with only a sliver of land in Virginia.
-Responses are cached by the client, so a re-run only fetches zips not yet on disk.
+/markets needs a zipCode, so this loops over data/reference/va_zips.csv. Responses are cached, so a
+re-run only fetches zips not yet on disk.
 
 Run: uv run python -m src.fetch.fetch_markets --limit 3   # try a few first
      uv run python -m src.fetch.fetch_markets             # all zips (~903 calls)

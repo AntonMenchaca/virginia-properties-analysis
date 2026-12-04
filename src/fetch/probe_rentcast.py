@@ -1,16 +1,7 @@
 """Small RentCast listings probe (6 new calls, capped at 10) before deciding on a listings pull.
 
-For /listings/sale and /listings/rental/long-term, statewide (state=VA), fetches one
-page each of:
-- inactive listings, with the total count
-- active listings, with the total count
-- inactive listings in a recent daysOld window, with the total count, to see whether
-  the windows a listings pull would use are fast
-- a small sample of inactive listings filtered with daysOld to 2020 (no total count,
-  which is what made this slow), checking the returned listedDate values
-
-Calls time out after 30s with no retries: a slow query is itself the answer.
-Results are saved to data/probe_results.json.
+Checks listing counts, history depth and whether daysOld windows are fast, saving to data/probe_results.json.
+Calls time out after 30s with no retries, since a slow query is itself the answer.
 
 Run: uv run python -m src.fetch.probe_rentcast
 """

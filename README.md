@@ -48,6 +48,10 @@ never sent again), throttled to 15 requests/s, retried on 429/5xx, and logged to
 | `/markets` | `src.fetch.fetch_markets` | One call per VA zip | Monthly rent stats from Apr 2020 and sale stats from Jan 2024; 860 of 903 zips returned data |
 | Census ACS | `src.fetch.fetch_acs` | 14 whole tables (`group(<table>)`), 2020–2024 5-year, plus the 2015–2019 baseline | 133 counties; 907 ZCTAs (887 in 2015–2019, which uses 2010 ZCTA boundaries) |
 
+`daysOld` counts back from today, so listing windows sit on a fixed day grid (`LISTINGS_DAYS_OLD_MIN..MAX`
+in `src/config.py`) rather than calendar years; that keeps cached pages valid when a run resumes on a later
+day. Listings outside 2020–2024 are dropped by `listedDate` at load.
+
 Run each with `uv run python -m <module>`; each module's docstring lists quick-test flags.
 `src/fetch/fetch_pipeline.ipynb` runs the pulls in order.
 

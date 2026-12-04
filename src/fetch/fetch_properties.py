@@ -1,10 +1,7 @@
 """Pull RentCast /properties statewide for every Virginia property sold since late 2019.
 
-One statewide result set (~724k properties) can't be paged to the end: in the probe,
-offset 723,500 timed out at 90s three times. So this stays statewide (state=VA) but
-splits the query into sale-date windows with saleDateRange (days since last sale),
-which keeps every offset to a few thousand. Windows overlap by one day; the
-duplicates are removed by id when building the DB.
+One statewide result set times out when paged near its end, so the query is split into saleDateRange
+windows that keep every offset small. Windows overlap by one day, and the load removes the repeats by id.
 
 Run: uv run python -m src.fetch.fetch_properties --windows 2   # try the newest 2 windows first
      uv run python -m src.fetch.fetch_properties               # everything (~1,650 calls)

@@ -1,16 +1,7 @@
 """Pull RentCast inactive listings statewide, in daysOld windows covering 2020-2024.
 
-Same approach as fetch_properties: one statewide result set can't be paged deep, so
-the query (state=VA, status=Inactive) is split into 7-day daysOld windows (days since
-listed), newest first, and any window over MAX_WINDOW_RECORDS is split in half.
-
-daysOld counts back from today, so the windows sit on a fixed day grid from config
-(LISTINGS_DAYS_OLD_MIN..MAX) instead of exact calendar years; that keeps cached pages
-valid if a run is resumed on a later day. --year picks the windows covering that year
-as of today. Listings outside 2020-2024 are dropped by listedDate when building the DB.
-
-A window that fails (e.g. times out) is reported and skipped; re-running retries it,
-and pages already fetched come from the cache.
+Like fetch_properties, the statewide query is split into 7-day windows on a fixed day grid, newest first.
+A window that fails is skipped and retried on the next run, with fetched pages coming from the cache.
 
 Run: uv run python -m src.fetch.fetch_listings sale --year 2024 --windows 2   # quick test
      uv run python -m src.fetch.fetch_listings sale --year 2024               # one year
