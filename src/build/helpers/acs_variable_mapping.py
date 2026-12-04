@@ -1,15 +1,12 @@
 """Readable names for the ACS variables pulled by src.fetch.fetch_acs.
 
-Census column names encode table, line, and value type:
+ACS_VARIABLES maps "<table>_<line>" to a snake_case name and its label from the 2024 ACS 5-year metadata.
+Column suffixes:
 
     B25070_007E   table B25070, line 007, E  = estimate
     B25070_007M                         M  = margin of error (90% confidence)
     B25070_007EA                        EA = annotation on the estimate (e.g. "250,000+")
     B25070_007MA                        MA = annotation on the margin of error
-
-ACS_VARIABLES maps "<table>_<line>" (the `variable` column of the acs table in DuckDB)
-to a short snake_case name and the official Census label. Labels come from the Census
-API variable metadata for the 2024 ACS 5-year (api.census.gov/data/2024/acs/acs5/groups).
 
 Usage:
     readable_name("B25070_007E")  ->  "rent_burden_30_to_34_9_pct"

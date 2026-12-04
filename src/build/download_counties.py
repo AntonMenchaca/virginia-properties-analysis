@@ -1,9 +1,6 @@
-"""Download the Census county and ZCTA boundaries once (cached in data/reference/).
+"""Download the Census county and ZCTA boundaries once into data/reference/.
 
-- TIGER/Line: the clean build uses them to find each property's county from its coordinates, where
-  RentCast left the county empty.
-- Cartographic boundary (500k): generalized and clipped to the coastline, for drawing maps: counties, and
-  2020 ZCTAs for the zip-level maps.
+TIGER/Line shapes place each property in a county; the generalized cartographic shapes are for drawing maps.
 
 Run: uv run python -m src.build.download_counties
 """

@@ -1,10 +1,7 @@
 """Build the list of Virginia ZCTAs and how they overlap Virginia counties.
 
-Downloads the Census 2020 ZCTA-to-county relationship file once (cached in
-data/reference/), keeps every ZCTA with land in a Virginia county, and writes:
-
-- data/reference/va_zcta_county.csv: one row per ZCTA x VA county overlap
-- data/reference/va_zips.csv: one row per ZCTA, with its primary county
+Downloads the Census 2020 ZCTA-to-county file once and writes va_zcta_county.csv (one row per overlap)
+and va_zips.csv (one row per ZCTA, with its primary county) to data/reference/.
 
 Run: uv run python -m src.build.build_zip_list
 """

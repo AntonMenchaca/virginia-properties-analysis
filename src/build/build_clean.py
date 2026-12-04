@@ -1,8 +1,7 @@
 """Build the clean schema in data/va.duckdb, write the decision log and export the clean tables.
 
-Every main table is copied into the clean schema and every rule adds its column there; the main
-tables are only read. The build checks that: it fingerprints every main table first and fails,
-naming the table, if any changed.
+The main tables are only read: the build fingerprints them first and fails, naming the table, if any
+changed.
 
 Run: uv run python -m src.build.build_clean
 """

@@ -1,12 +1,6 @@
-"""Write the cached RentCast and ACS JSON out as CSVs shaped like my expected database schema.
+"""Write the cached RentCast and ACS JSON out as CSVs in data/phase1_transform/, one per table.
 
-Pass the CSV names to write only those; with none, every CSV is written. Tables that come
-from the same JSON (e.g. properties and sales) share one pass over the files.
-
-Output in data/phase1_transform/:
-- rentcast/: properties, property_features, sales, tax_assessments, listings_sale,
-  listings_sale_history, market_monthly, request_log
-- acs/: acs
+Pass CSV names to write only those; tables from the same JSON share one pass over the files.
 
 Run: uv run python -m src.build.phase1_transform_to_csv              # every CSV
      uv run python -m src.build.phase1_transform_to_csv acs sales    # just these

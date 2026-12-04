@@ -1,22 +1,7 @@
 """Build DuckDB tables from the cached RentCast and ACS JSON (no API calls).
 
-Rebuilds every table in data/va.duckdb:
-
-- zips, zip_county: the VA ZCTA reference files
-- county_region: each county or city's Planning District Commission and analysis region
-- properties: one row per property, deduped by id
-- property_features: one row per property that has a features object; NULL = not in county records
-- sales: one row per sale, from each property's sale history plus its last sale
-- tax_assessments: one row per property per year (assessed values + property tax)
-- listings_sale: one row per address, its latest inactive sale listing; deduped by id
-- listings_sale_history: one row per listing event in a listing's history
-- market_monthly: zip x month x bedrooms (NULL = all) averages from /markets history
-- acs: long format, one row per geography x ACS variable, special codes -> NULL
-- acs_variables: readable name, label, and table info for each ACS variable (join on variable)
-- request_log: every RentCast call made
-
-Values are loaded as-is; filtering outliers and non-arm's-length sales happens in
-the analysis, once the distributions have been looked at.
+Rebuilds every table in data/va.duckdb, which the README lists. Values load as-is; bad and non-market
+sales are flagged later by the clean build.
 
 Run: uv run python -m src.build.build_db  
 """

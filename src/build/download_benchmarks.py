@@ -1,10 +1,7 @@
-"""Download the outside benchmarks for the Phase 6 growth figures once (cached in data/reference/).
+"""Download FHFA's county House Price Index and Zillow's rent index once, to check the Phase 6 growth figures.
 
-- FHFA's annual county House Price Index, to check the county price growth.
-- Zillow's Observed Rent Index by zip and county (Zillow Research), to check the rent growth.
-
-Both are public files; nothing is sent but the request. They're revised as new data arrives, so the cached
-copies pin the vintage the notebook was checked against (delete a file to refresh it).
+The cached copies in data/reference/ pin the vintage the notebook was checked against; delete a file to
+refresh it.
 
 Run: uv run python -m src.build.download_benchmarks
 """

@@ -1,17 +1,8 @@
-"""Turns the analysis exports into the compact files the interactive page reads (web/public/data/).
+"""Turn the analysis exports into the compact files the interactive page reads, in web/public/data/.
 
-Run: uv run python -m src.build.export_web  (after notebooks 06-08 have written exports/; the per-sale files
-come from notebook 08 and are not committed, the web files are).
+Run it after notebooks 06-08 have written exports/; the README lists each output file.
 
-Outputs:
-- counties.geojson, zips.geojson: boundaries with ids only, simplified as one coverage (shared borders stay
-  shared) at BOUNDARY_TOLERANCE_M = 250 m, which keeps both files well under the boundary budget while county
-  outlines still read at statewide and metro zoom.
-- county_panels.json, zip_values.json, charts.json: the panel, map and chart numbers.
-- sales.bin + sales.json: every 2024 test sale as little-endian float32 columns (see SALE_COLUMNS), plus a
-  manifest naming the columns and the county / population codes. A sale's id on the page is its row here.
-- sale_detail/<county_fips>.json: address, house details and the LightGBM waterfall per sale, columnar,
-  loaded when a sale is clicked.
+Run: uv run python -m src.build.export_web
 """
 from __future__ import annotations
 
@@ -171,10 +162,9 @@ def unpack_sales(data: bytes, manifest: dict) -> dict[str, np.ndarray]:
 
 
 def waterfall_dollars(contrib: pd.Series, base: float, market_term: float, top: int = 5) -> list[dict]:
-    """A prediction's SHAP contributions (log points) as dollar steps from exp(base + market_term), the price
-    of an average house at that month's market. The largest |contribution| goes first; each step multiplies
-    the running price by exp(c), so the steps add up exactly to the prediction minus the start. The
-    contributions after the first `top` are one step, "N smaller"; zero contributions are left out."""
+    """Turn a prediction's SHAP contributions into dollar steps from the average house at that month's market.
+    Steps go largest first and multiply, so they add up exactly to the prediction, and everything past `top`
+    becomes one "N smaller" step."""
     c = contrib[contrib != 0]
     c = c.reindex(c.abs().sort_values(ascending=False, kind="stable").index)
     price, steps = math.exp(base + market_term), []
@@ -190,17 +180,8 @@ def waterfall_dollars(contrib: pd.Series, base: float, market_term: float, top: 
 
 def sale_detail_files(test_predictions: pd.DataFrame, shap_by_sale: pd.DataFrame,
                       houses: pd.DataFrame) -> dict[str, dict]:
-    """Per county FIPS, what the sale panel needs beyond sales.bin, as columns (kept compact: 157k sales).
-
-    - `houses`: each house once (a single-family sale also appears under All types): address, type (an
-      index into `types`), sqft, beds, baths, year built.
-    - `sales`: `row` (the sale's row in sales.bin), `house` (index into `houses`), `month` (1-12, 2024) and
-      `waterfall`: the LightGBM valuation waterfall as [feature, hundreds of dollars] steps, where feature
-      indexes `features`, or is -N for "N smaller".
-
-    The waterfall's start is the prediction minus the sale's SHAP contributions (the model's average plus
-    the sale's own cross-fitted market level). The page takes start = prediction - 100 * sum(steps), so the
-    waterfall always lands exactly on the prediction; rounding moves the start by at most $50 a step."""
+    """Per county FIPS, the sale panel's columnar data beyond sales.bin: each house once, and each sale's row,
+    house, month and waterfall. The README's web data section describes the format."""
     tp = test_predictions.reset_index(drop=True)
     sh = shap_by_sale.reset_index(drop=True)
     if not tp[SALE_KEY].equals(sh[SALE_KEY]):

@@ -85,12 +85,12 @@ windows are removed by `id`; nothing else is filtered.
 | Table | Rows | One row per |
 |---|---|---|
 | `properties` | 723,969 | property |
-| `property_features` | 652,098 | property with a features record |
+| `property_features` | 652,098 | property with a features record (a NULL field = not in county records) |
 | `sales` | 892,508 | sale event (sale history plus last sale) |
 | `tax_assessments` | 2,065,651 | property × year |
 | `listings_sale` | 484,600 | listing |
 | `listings_sale_history` | 49,150 | listing event |
-| `market_monthly` | 310,617 | zip × month × bedroom count, sale or rental |
+| `market_monthly` | 310,617 | zip × month × bedroom count (NULL = all), sale or rental |
 | `acs` | 164,800 | vintage × geography × ACS variable (Census special codes become NULL) |
 | `acs_variables` | 80 | ACS variable, with a readable name and label |
 | `zips`, `zip_county` | 907, 1,314 | ZCTA; ZCTA × county overlap |
@@ -324,6 +324,19 @@ uv run python -m src.build.export_web
 That script refuses personal-data columns, prints file sizes and fails over its budget (25 MB in all,
 3 MB of boundaries). Boundaries are simplified Census shapes; house details for the sale panel come from
 the database read-only. `tests/test_web_consistency.py` checks the web data still matches the exports.
+
+Web data files (the per-sale exports from notebook 08 aren't committed; these are):
+- `counties.geojson`, `zips.geojson`: boundaries with ids only, simplified together at 250 m so shared
+  borders stay shared.
+- `county_panels.json`, `zip_values.json`, `charts.json`: the panel, map and chart numbers.
+- `sales.bin` + `sales.json`: every 2024 test sale as little-endian float32 columns, plus a manifest of the
+  columns and codes. A sale's id on the page is its row.
+- `sale_detail/<county_fips>.json`, loaded when a sale is clicked:
+  - `houses`: each house once, with its address, type, sqft, beds, baths and year built.
+  - `sales`: each sale's row in `sales.bin`, its house and month, and its waterfall as
+    [feature, hundreds of dollars] steps (feature −N means "N smaller").
+  - The page sets the waterfall's start to the prediction minus the steps, so it always lands on the
+    prediction; rounding moves the start by at most $50 a step.
 
 Tests: `npm test` (unit), `npm run e2e` (Playwright against a small made-up dataset in
 `web/e2e/fixtures/`, regenerated with `npm run fixtures`; locally it uses the installed Chrome),
