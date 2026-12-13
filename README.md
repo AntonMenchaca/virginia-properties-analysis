@@ -10,8 +10,7 @@ three questions: where prices rose fastest, what drives prices, and whether pric
 - Cheaper counties grew faster. County figures are within 7.4 points of FHFA's independent index.
 - A LightGBM model prices a typical 2024 sale to within about 8%, against 11% for a regression.
 
-The final report is in [`report/final_report.pdf`](report/final_report.pdf). An earlier draft is in
-[`report/final_report_draft.pdf`](report/final_report_draft.pdf).
+The final report is in [`report/final_report.pdf`](report/final_report.pdf).
 
 ## Where the data came from
 
@@ -499,7 +498,7 @@ src/
   build/                     # raw JSON -> tables: run as src.build.<module>
   analysis/                  # tested data pulls and statistics for the notebooks
   helpers/                   # CSV viewing, profiling and plots
-report/                      # the final report and its earlier draft
+report/                      # the final report
 web/                         # the interactive page (section 11)
   public/data/               # web data made by src/build/export_web.py (committed)
   src/                       # React app: data/, county/, sales/, charts/, components/, state/
