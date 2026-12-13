@@ -57,8 +57,9 @@ RULES: list[Rule] = [
          _noop, informational=True),  # added, with its evidence notes, by build_clean before the rules run
     Rule("flag_duplicate_record", "properties", "flag",
          "the same home under two RentCast ids that differ only in the city name; one is kept",
-         "fixed: same street line, unit and zip; ranking keeps the record with sales, then assessments, then a "
-         "listing, then the smallest id", ALL, properties.add_duplicate_records),
+         "fixed: same street line, unit and zip; ranking keeps the record with the most attributes, then one "
+         "with an assessment, then one with a listing, then the smallest id", ALL,
+         properties.add_duplicate_records),
     Rule("flag_sqft_implausible", "properties", "flag", "square footage no home can have",
          f"fixed plausibility bound: under {properties.SQFT_MIN} or over {properties.SQFT_MAX:,} sqft", (5, 7, 8),
          properties.add_plausibility_flags),

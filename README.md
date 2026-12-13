@@ -1,6 +1,28 @@
 # Virginia Property Analysis
 
-Analysis of Virginia property data (RentCast API) and Census ACS data, 2020–2024.
+A data mining project on Virginia home sales from 2020 to 2024 (CS 6220, Northeastern, Fall 2026). It asks
+three questions: where prices rose fastest, what drives prices, and whether prices can be predicted.
+
+**Results in brief**
+
+- Prices rose about 40% for the same kind of single-family home, against about 27% with no controls.
+- Where a home is explains more of its price (48.9%) than what it is (39.4%).
+- Cheaper counties grew faster. County figures are within 7.4 points of FHFA's independent index.
+- A LightGBM model prices a typical 2024 sale to within about 8%, against 11% for a regression.
+
+The draft report is in [`report/final_report_draft.pdf`](report/final_report_draft.pdf).
+
+## Where the data came from
+
+| Source | What it gives | How it's obtained |
+|---|---|---|
+| [RentCast API](https://www.rentcast.io/api) | 723,969 properties, 892,508 sales, 484,600 listings, monthly zip rents | `src.fetch.fetch_properties`, `fetch_listings`, `fetch_markets` (paid API key) |
+| Census ACS 5-year (2020–2024 and 2015–2019) | Income, education, tenure, commute and other traits by county and zip area | `src.fetch.fetch_acs` (free API key) |
+| Census boundary files | County and zip-area shapes | `src.build.build_zip_list`, `src.build.download_counties` |
+| FHFA county house price index, Zillow rent index | Outside checks only; they never enter the results | `src.build.download_benchmarks` |
+
+None of the data is in this repository. `data/` and `figures/` are gitignored because they are built from
+RentCast records, and notebook outputs are cleared before committing.
 
 ## Setup
 
@@ -17,7 +39,34 @@ Analysis of Virginia property data (RentCast API) and Census ACS data, 2020–20
 
 All downloaded data lives in `data/`, which is gitignored.
 
-## Pipeline so far
+## Reproducing the results
+
+Run these in order from the repository root. Each step is described in the section named beside it.
+
+| Step | Command | Section |
+|---|---|---|
+| 1. Pull the data | `uv run python -m src.fetch.fetch_acs`, then `fetch_properties`, `fetch_listings`, `fetch_markets` | 3 |
+| 2. Load it into DuckDB | `uv run python -m src.build.build_db` | 4 |
+| 3. Download boundaries and benchmarks | `uv run python -m src.build.download_counties` and `src.build.download_benchmarks` | 7, 8 |
+| 4. Build the clean tables | `uv run python -m src.build.build_clean` | 6 |
+| 5. Run the analysis | Notebooks `05_eda_kde`, `06_price_growth`, `07_drivers`, `08_price_model`, top to bottom | 7–10 |
+| 6. Rebuild the page's data | `uv run python -m src.build.export_web` | 11 |
+| 7. Run the tests | `uv run pytest` | |
+
+Notes:
+
+- Step 1 makes about 3,656 RentCast calls, which RentCast bills for. Responses are cached, so a rerun
+  sends nothing that is already on disk.
+- Verified on 2026-12-12: rebuilding the database from the cached raw files (step 2) gave all 13 tables
+  identical to the working database, row for row, and the clean tables built from it (step 4) were identical
+  too. Steps 5 to 7 were rerun on 2026-12-07 and the results matched. Step 1 was not repeated, since it
+  would re-bill every RentCast call and RentCast's records change over time.
+- Step 2 also needs the zip list from Setup step 3 (`src.build.build_zip_list`).
+- LightGBM's predictions reproduce across machines, but the per-sale SHAP breakdowns can differ, because
+  credit shifts among overlapping location inputs.
+- The interactive page runs without any of this, from the committed `web/public/data/` (section 11).
+
+## Pipeline, step by step
 
 Raw API responses are saved to disk exactly as received and are never edited. Every later
 step reads them and writes its own output, so any step can be rebuilt from the raw files.
@@ -449,6 +498,7 @@ src/
   build/                     # raw JSON -> tables: run as src.build.<module>
   analysis/                  # tested data pulls and statistics for the notebooks
   helpers/                   # CSV viewing, profiling and plots
+report/                      # the draft final report
 web/                         # the interactive page (section 11)
   public/data/               # web data made by src/build/export_web.py (committed)
   src/                       # React app: data/, county/, sales/, charts/, components/, state/
